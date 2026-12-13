@@ -16,8 +16,8 @@ function connect() {
   ws = new WebSocket(HUB_URL);
   ws.onopen = async () => {
     connected = true;
-    const tabs = await chrome.tabs.query({});
-    send({ type: "hello", browser: BROWSER, tabs: tabs.map((t) => ({ id: t.id, url: t.url || "" })) });
+    const tabs = (await chrome.tabs.query({})).map((t) => ({ id: t.id, url: t.url || "" }));
+    send({ type: "hello", browser: BROWSER, tabs });
     const win = await chrome.windows.getLastFocused().catch(() => null);
     if (win && win.focused) focusActiveTab(win.id);
   };
@@ -49,12 +49,18 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
-const mutedByUs = (tab) => !!(tab.mutedInfo && tab.mutedInfo.muted &&
-  tab.mutedInfo.reason === "extension" && tab.mutedInfo.extensionId === chrome.runtime.id);
+function mutedByUs(tab) {
+  const info = tab.mutedInfo;
+  return !!(info && info.muted && info.reason === "extension" && info.extensionId === chrome.runtime.id);
+}
+
+function setMuted(tabId, muted) {
+  chrome.tabs.update(tabId, { muted }).catch(() => {});
+}
 
 function unmuteOurTabs() {
   chrome.tabs.query({}).then((tabs) => {
-    for (const t of tabs) if (mutedByUs(t)) chrome.tabs.update(t.id, { muted: false }).catch(() => {});
+    for (const t of tabs) if (mutedByUs(t)) setMuted(t.id, false);
   });
 }
 
@@ -77,7 +83,7 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (!changeInfo.url) return;
   // New page: drop our mute. If the tab is still managed and not playing,
   // the hub's next pause mutes it again.
-  if (mutedByUs(tab)) chrome.tabs.update(tabId, { muted: false }).catch(() => {});
+  if (mutedByUs(tab)) setMuted(tabId, false);
   send({ type: "updated", tabId, url: changeInfo.url });
 });
 
@@ -104,22 +110,15 @@ function onHubMessage(data) {
 async function setMedia(tabId, type) {
   if (!(await chrome.tabs.get(tabId).catch(() => null))) return; // not a tab of this browser
 
-  let count = 0;
-  try {
-    const reply = await chrome.tabs.sendMessage(tabId, { type });
-    count = (reply && reply.count) || 0;
-  } catch {
-    count = 0; // no content script answered
-  }
+  // A failed send means no content script answered.
+  const reply = await chrome.tabs.sendMessage(tabId, { type }).catch(() => null);
+  const count = (reply && reply.count) || 0;
 
   // Read the tab again now, so the mute decision uses fresh state.
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab) return;
-  if (type === "pause" && count === 0 && !tab.mutedInfo?.muted) {
-    chrome.tabs.update(tabId, { muted: true }).catch(() => {});
-  } else if (type === "play" && mutedByUs(tab)) {
-    chrome.tabs.update(tabId, { muted: false }).catch(() => {});
-  }
+  if (type === "pause" && count === 0 && !tab.mutedInfo?.muted) setMuted(tabId, true);
+  else if (type === "play" && mutedByUs(tab)) setMuted(tabId, false);
 }
 
 // Popup <-> background

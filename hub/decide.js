@@ -14,10 +14,11 @@ function priority(url, config) {
 // Every open managed tab as {browser, tabId, url, lastFocused, priority}.
 function managedTabs(state, config) {
   const list = [];
-  for (const [browser, b] of Object.entries(state.browsers)) {
-    for (const t of b.tabs) {
+  for (const [browser, { tabs }] of Object.entries(state.browsers)) {
+    for (const t of tabs) {
       const p = priority(t.url, config);
-      if (p !== null) list.push({ browser, tabId: t.id, url: t.url, lastFocused: t.lastFocused || 0, priority: p });
+      if (p === null) continue;
+      list.push({ browser, tabId: t.id, url: t.url, lastFocused: t.lastFocused || 0, priority: p });
     }
   }
   return list;

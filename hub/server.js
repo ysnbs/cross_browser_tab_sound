@@ -18,8 +18,8 @@ const isStr = (v) => typeof v === 'string';
 
 function validConfig(c) {
   return !!c && typeof c.enabled === 'boolean' && Array.isArray(c.rules) &&
-    c.rules.every((r) => r && isStr(r.pattern) && typeof r.priority === 'number' &&
-      Number.isFinite(r.priority) && typeof r.fallback === 'boolean');
+    c.rules.every((r) => r && isStr(r.pattern) && Number.isFinite(r.priority) &&
+      typeof r.fallback === 'boolean');
 }
 
 // Returns true if the message has the right shape for its type.
@@ -60,7 +60,7 @@ function applyMessage(state, browser, m, now = Date.now()) {
   if (m.type === 'hello') {
     state.browsers[browser] = { tabs: m.tabs.map((t) => ({ id: t.id, url: t.url, lastFocused: 0 })) };
   } else if (m.type === 'focus' && m.tabId === null) {
-    if (state.focusedBrowser === browser) { state.focused = null; state.focusedBrowser = null; }
+    if (state.focusedBrowser === browser) clearFocus(state);
   } else if (m.type === 'focus') {
     const tab = getTab(state, browser, m.tabId, m.url);
     tab.url = m.url;
@@ -72,14 +72,20 @@ function applyMessage(state, browser, m, now = Date.now()) {
   } else if (m.type === 'closed') {
     const b = state.browsers[browser];
     b.tabs = b.tabs.filter((t) => t.id !== m.tabId);
-    if (state.focused && state.focused.browser === browser && state.focused.tabId === m.tabId) state.focused = null;
+    const f = state.focused;
+    if (f && f.browser === browser && f.tabId === m.tabId) state.focused = null;
   }
+}
+
+function clearFocus(state) {
+  state.focused = null;
+  state.focusedBrowser = null;
 }
 
 // Remove a disconnected browser from the state.
 function dropBrowser(state, browser) {
   delete state.browsers[browser];
-  if (state.focusedBrowser === browser) { state.focused = null; state.focusedBrowser = null; }
+  if (state.focusedBrowser === browser) clearFocus(state);
 }
 
 // Start the hub. Resolves with { wss, port, state, close() } once listening.
@@ -102,15 +108,19 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
   const send = (ws, msg) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
   const broadcast = (msg) => wss.clients.forEach((ws) => send(ws, msg));
 
+  // Send `play` or `pause` for tab t to its browser's socket, if connected.
+  function sendCommand(type, t) {
+    const ws = sockets[t.browser];
+    if (ws) send(ws, { type, tabId: t.tabId });
+  }
+
   // Run decide, store the winner, send play/pause to each browser, and playing if changed.
   function update() {
     const result = decide(state, config);
     const changed = JSON.stringify(result.winner) !== JSON.stringify(state.winner);
     state.winner = result.winner;
-    for (const [browser, ws] of Object.entries(sockets)) {
-      result.play.filter((t) => t.browser === browser).forEach((t) => send(ws, { type: 'play', tabId: t.tabId }));
-      result.pause.filter((t) => t.browser === browser).forEach((t) => send(ws, { type: 'pause', tabId: t.tabId }));
-    }
+    for (const t of result.play) sendCommand('play', t);
+    for (const t of result.pause) sendCommand('pause', t);
     if (changed) broadcast({ type: 'playing', tab: state.winner });
   }
 
@@ -130,7 +140,11 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
           enabled: m.config.enabled,
           rules: m.config.rules.map(({ pattern, priority, fallback }) => ({ pattern, priority, fallback })),
         };
-        try { fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); } catch (e) { console.error('config write failed:', e.message); }
+        try {
+          fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+        } catch (e) {
+          console.error('config write failed:', e.message);
+        }
         broadcast({ type: 'config', config });
         return update();
       }
@@ -162,10 +176,11 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
     wss.once('error', reject);
     wss.once('listening', () => {
       wss.on('error', (e) => console.error('hub error:', e.message));
-      resolve({
-        wss, state, port: wss.address().port,
-        close: () => new Promise((done) => { wss.clients.forEach((ws) => ws.terminate()); wss.close(done); }),
+      const close = () => new Promise((done) => {
+        wss.clients.forEach((ws) => ws.terminate());
+        wss.close(done);
       });
+      resolve({ wss, state, port: wss.address().port, close });
     });
   });
 }

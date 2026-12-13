@@ -3,13 +3,20 @@ const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
 const $ = (id) => document.getElementById(id);
 let config = { enabled: true, rules: [] };
 
-const getState = () =>
-  chrome.runtime.sendMessage({ type: "getState" }).catch(() => null).then((s) => s || { connected: false });
+async function getState() {
+  const state = await chrome.runtime.sendMessage({ type: "getState" }).catch(() => null);
+  return state || { connected: false };
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function load() {
   let state = await getState();
   // Opening the popup may have just woken the worker: give it a moment to connect.
-  if (!state.connected) state = await new Promise((r) => setTimeout(r, 700)).then(getState);
+  if (!state.connected) {
+    await sleep(700);
+    state = await getState();
+  }
   if (state.config) config = state.config;
   $("enabled").checked = config.enabled !== false;
   render();
