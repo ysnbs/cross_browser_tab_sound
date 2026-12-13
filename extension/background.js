@@ -1,0 +1,102 @@
+// Holds the only WebSocket to the hub (docs/protocol.md) and reports tab events.
+const HUB_URL = "ws://127.0.0.1:47800";
+const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+
+let ws = null;
+let connected = false;
+let config = null;   // last `config` from the hub
+let playing = null;  // last `playing.tab` from the hub
+
+function send(msg) {
+  if (connected) ws.send(JSON.stringify(msg));
+}
+
+function connect() {
+  ws = new WebSocket(HUB_URL);
+  ws.onopen = async () => {
+    connected = true;
+    const tabs = await chrome.tabs.query({});
+    send({ type: "hello", browser: BROWSER, tabs: tabs.map((t) => ({ id: t.id, url: t.url || "" })) });
+    const win = await chrome.windows.getLastFocused().catch(() => null);
+    if (win && win.focused) focusActiveTab(win.id);
+  };
+  ws.onmessage = (event) => onHubMessage(event.data);
+  ws.onclose = () => {
+    connected = false;
+    setTimeout(connect, 3000);
+  };
+  // onerror is always followed by onclose, which reconnects.
+}
+
+// Chrome 116+ keeps the worker alive while WebSocket messages flow.
+// The hub may stay quiet for minutes, so we send a tiny message every 20s.
+setInterval(() => send({ type: "ping" }), 20000);
+
+connect(); // top level: a restarted worker reconnects right away
+
+// Sends `focus` for the active tab of a window, if that window has focus.
+async function focusActiveTab(windowId) {
+  const win = await chrome.windows.get(windowId, { populate: true }).catch(() => null);
+  if (!win || !win.focused) return;
+  const tab = win.tabs.find((t) => t.active);
+  if (tab) send({ type: "focus", tabId: tab.id, url: tab.url || "" });
+}
+
+chrome.tabs.onActivated.addListener((info) => focusActiveTab(info.windowId));
+
+chrome.windows.onFocusChanged.addListener((windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) send({ type: "focus", tabId: null });
+  else focusActiveTab(windowId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.url) send({ type: "updated", tabId, url: changeInfo.url });
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => send({ type: "closed", tabId }));
+
+function onHubMessage(data) {
+  let msg;
+  try {
+    msg = JSON.parse(data);
+  } catch {
+    return;
+  }
+  if (!msg || typeof msg !== "object") return;
+  if (msg.type === "config") config = msg.config;
+  else if (msg.type === "playing") playing = msg.tab;
+  else if ((msg.type === "play" || msg.type === "pause") && Number.isInteger(msg.tabId)) {
+    setMedia(msg.tabId, msg.type);
+  }
+  // anything else is ignored
+}
+
+// Asks content.js (all frames) to pause/play. If no frame has a media
+// element, or the page cannot be scripted, mute/unmute the whole tab instead.
+async function setMedia(tabId, type) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return; // not a tab of this browser
+
+  let count = 0;
+  try {
+    const reply = await chrome.tabs.sendMessage(tabId, { type });
+    count = (reply && reply.count) || 0;
+  } catch {
+    count = 0; // no content script answered
+  }
+
+  const mutedByUs = tab.mutedInfo && tab.mutedInfo.muted &&
+    tab.mutedInfo.reason === "extension" && tab.mutedInfo.extensionId === chrome.runtime.id;
+
+  if (type === "pause" && count === 0 && !tab.mutedInfo?.muted) {
+    chrome.tabs.update(tabId, { muted: true }).catch(() => {});
+  } else if (type === "play" && mutedByUs) {
+    chrome.tabs.update(tabId, { muted: false }).catch(() => {});
+  }
+}
+
+// Popup <-> background
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === "getState") sendResponse({ connected, config, playing });
+  else if (msg.type === "saveConfig") send({ type: "setConfig", config: msg.config });
+});

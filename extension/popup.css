@@ -1,0 +1,10 @@
+body { width: 360px; margin: 12px; font: 13px system-ui, sans-serif; color: #222; }
+h2 { font-size: 14px; margin: 14px 0 4px; }
+#status { font-weight: 600; margin: 0 0 8px; }
+#status.off { color: #b00020; }
+.hint, #message { color: #666; font-size: 12px; margin: 4px 0 8px; }
+.rule { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.rule .pattern { flex: 1; min-width: 0; }
+.rule .priority { width: 46px; }
+.buttons { display: flex; gap: 8px; margin-top: 10px; }
+.buttons button { flex: 1; padding: 6px; }

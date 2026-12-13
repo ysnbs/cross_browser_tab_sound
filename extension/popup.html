@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Tab Sound Priority</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <p id="status">Loading...</p>
+  <label class="enabled"><input type="checkbox" id="enabled"> Enabled</label>
+
+  <h2>Rules</h2>
+  <p class="hint">Pattern is part of the URL. Higher priority wins (1-10). Fallback: keeps playing while you are on an unmanaged tab.</p>
+  <div id="rules"></div>
+
+  <div class="buttons">
+    <button id="manage">Manage this tab</button>
+    <button id="save">Save</button>
+  </div>
+  <p id="message"></p>
+  <script src="popup.js"></script>
+</body>
+</html>
