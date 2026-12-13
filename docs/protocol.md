@@ -12,6 +12,7 @@ Hub: Node + `ws`, `ws://127.0.0.1:47800`. All messages are flat JSON text frames
 | `updated` | `tabId`, `url` | a tab's URL changed |
 | `closed` | `tabId` | a tab was closed |
 | `setConfig` | `config` | the popup saved rules or flipped on/off |
+| `ping` | — | every 20s, keeps the MV3 worker alive; the hub ignores it |
 
 - Browser name: `navigator.userAgent.includes("Edg/") ? "edge" : "chrome"`.
 - The hub remembers the browser per socket, so only `hello` carries `browser`.

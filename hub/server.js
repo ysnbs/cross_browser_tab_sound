@@ -1,0 +1,163 @@
+// Tab sound hub: WebSocket server that decides which tab plays (see docs/protocol.md).
+const fs = require('fs');
+const path = require('path');
+const { WebSocketServer } = require('ws');
+const { decide } = require('./decide');
+
+const BROWSERS = ['chrome', 'edge'];
+const DEFAULT_CONFIG = {
+  enabled: true,
+  rules: [
+    { pattern: 'udemy.com/course', priority: 2, fallback: false },
+    { pattern: 'youtube.com/watch', priority: 1, fallback: true },
+  ],
+};
+
+const isTabId = (v) => Number.isInteger(v);
+const isStr = (v) => typeof v === 'string';
+
+function validConfig(c) {
+  return !!c && typeof c.enabled === 'boolean' && Array.isArray(c.rules) &&
+    c.rules.every((r) => r && isStr(r.pattern) && typeof r.priority === 'number' &&
+      Number.isFinite(r.priority) && typeof r.fallback === 'boolean');
+}
+
+// Returns true if the message has the right shape for its type.
+function validMessage(m) {
+  if (!m || typeof m !== 'object') return false;
+  switch (m.type) {
+    case 'hello': return BROWSERS.includes(m.browser) && Array.isArray(m.tabs) &&
+      m.tabs.every((t) => t && isTabId(t.id) && isStr(t.url));
+    case 'focus': return m.tabId === null || (isTabId(m.tabId) && isStr(m.url));
+    case 'updated': return isTabId(m.tabId) && isStr(m.url);
+    case 'closed': return isTabId(m.tabId);
+    case 'setConfig': return validConfig(m.config);
+    default: return false;
+  }
+}
+
+function loadConfig(file) {
+  try {
+    const c = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (validConfig(c)) return c;
+  } catch {}
+  return DEFAULT_CONFIG;
+}
+
+// Find a tab in a browser, adding it if unknown.
+function getTab(state, browser, id, url) {
+  const tabs = state.browsers[browser].tabs;
+  let tab = tabs.find((t) => t.id === id);
+  if (!tab) tabs.push((tab = { id, url: url || '', lastFocused: 0 }));
+  return tab;
+}
+
+// Apply a tab message from `browser` to the state (focus rules from the spec).
+function applyMessage(state, browser, m, now = Date.now()) {
+  if (m.type === 'hello') {
+    state.browsers[browser] = { tabs: m.tabs.map((t) => ({ id: t.id, url: t.url, lastFocused: 0 })) };
+  } else if (m.type === 'focus' && m.tabId === null) {
+    if (state.focusedBrowser === browser) { state.focused = null; state.focusedBrowser = null; }
+  } else if (m.type === 'focus') {
+    const tab = getTab(state, browser, m.tabId, m.url);
+    tab.url = m.url;
+    tab.lastFocused = now;
+    state.focusedBrowser = browser;
+    state.focused = { browser, tabId: m.tabId };
+  } else if (m.type === 'updated') {
+    getTab(state, browser, m.tabId).url = m.url;
+  } else if (m.type === 'closed') {
+    const b = state.browsers[browser];
+    b.tabs = b.tabs.filter((t) => t.id !== m.tabId);
+    if (state.focused && state.focused.browser === browser && state.focused.tabId === m.tabId) state.focused = null;
+  }
+}
+
+// Remove a disconnected browser from the state.
+function dropBrowser(state, browser) {
+  delete state.browsers[browser];
+  if (state.focusedBrowser === browser) { state.focused = null; state.focusedBrowser = null; }
+}
+
+// Start the hub. Resolves with { wss, port, state, close() } once listening.
+function start({ port = 47800, configPath = path.join(__dirname, 'config.json') } = {}) {
+  let config = loadConfig(configPath);
+  const state = { browsers: {}, focusedBrowser: null, focused: null, winner: null };
+  const sockets = {}; // browser name -> ws
+
+  const wss = new WebSocketServer({
+    host: '127.0.0.1',
+    port,
+    verifyClient: (info, cb) => {
+      const origin = info.origin || '';
+      const ok = origin.startsWith('chrome-extension://') || origin.startsWith('extension://');
+      cb(ok, 403);
+    },
+  });
+
+  const send = (ws, msg) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
+  const broadcast = (msg) => wss.clients.forEach((ws) => send(ws, msg));
+
+  // Run decide, store the winner, send play/pause to each browser, and playing if changed.
+  function update() {
+    const result = decide(state, config);
+    const changed = JSON.stringify(result.winner) !== JSON.stringify(state.winner);
+    state.winner = result.winner;
+    for (const [browser, ws] of Object.entries(sockets)) {
+      result.play.filter((t) => t.browser === browser).forEach((t) => send(ws, { type: 'play', tabId: t.tabId }));
+      result.pause.filter((t) => t.browser === browser).forEach((t) => send(ws, { type: 'pause', tabId: t.tabId }));
+    }
+    if (changed) broadcast({ type: 'playing', tab: state.winner });
+  }
+
+  wss.on('connection', (ws) => {
+    let browser = null; // set by hello
+    send(ws, { type: 'config', config });
+    send(ws, { type: 'playing', tab: state.winner });
+
+    ws.on('message', (data) => {
+      let m;
+      try { m = JSON.parse(String(data)); } catch { return; }
+      if (!validMessage(m)) return;
+
+      if (m.type === 'setConfig') {
+        config = m.config;
+        try { fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); } catch (e) { console.error('config write failed:', e.message); }
+        broadcast({ type: 'config', config });
+        return update();
+      }
+      if (m.type === 'hello') {
+        browser = m.browser;
+        sockets[browser] = ws;
+      }
+      if (!browser) return; // tab messages before hello are ignored
+      applyMessage(state, browser, m);
+      update();
+    });
+
+    ws.on('close', () => {
+      if (!browser || sockets[browser] !== ws) return; // replaced by a newer socket
+      delete sockets[browser];
+      dropBrowser(state, browser);
+      update();
+    });
+    ws.on('error', () => {});
+  });
+
+  return new Promise((resolve, reject) => {
+    wss.once('error', reject);
+    wss.once('listening', () => resolve({
+      wss, state, port: wss.address().port,
+      close: () => new Promise((done) => { wss.clients.forEach((ws) => ws.terminate()); wss.close(done); }),
+    }));
+  });
+}
+
+if (require.main === module) {
+  const port = Number(process.env.PORT) || 47800;
+  start({ port, configPath: process.env.CONFIG || undefined })
+    .then((hub) => console.log(`tab-sound-hub listening on ws://127.0.0.1:${hub.port}`))
+    .catch((e) => { console.error(e.message); process.exit(1); });
+}
+
+module.exports = { start, applyMessage, validMessage, validConfig };
