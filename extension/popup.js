@@ -3,14 +3,19 @@ const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
 const $ = (id) => document.getElementById(id);
 let config = { enabled: true, rules: [] };
 
+const getState = () =>
+  chrome.runtime.sendMessage({ type: "getState" }).catch(() => null).then((s) => s || { connected: false });
+
 async function load() {
-  const state = await chrome.runtime.sendMessage({ type: "getState" });
+  let state = await getState();
+  // Opening the popup may have just woken the worker: give it a moment to connect.
+  if (!state.connected) state = await new Promise((r) => setTimeout(r, 700)).then(getState);
   if (state.config) config = state.config;
   $("enabled").checked = config.enabled !== false;
   render();
 
   if (!state.connected) {
-    $("status").textContent = "Not connected (is the hub running?)";
+    $("status").textContent = "Not connected (is the hub running? see hub\\hub-errors.log)";
     $("status").className = "off";
     for (const id of ["enabled", "manage", "save"]) $(id).disabled = true;
     return;
@@ -66,11 +71,11 @@ function render() {
   if (config.rules.length === 0) list.textContent = "No rules yet.";
 }
 
-function save() {
+async function save() {
   config.rules = config.rules.filter((r) => r.pattern !== ""); // "" would match every URL
-  chrome.runtime.sendMessage({ type: "saveConfig", config });
+  const reply = await chrome.runtime.sendMessage({ type: "saveConfig", config }).catch(() => null);
   render();
-  $("message").textContent = "Saved.";
+  $("message").textContent = reply && reply.ok ? "Saved." : "Not saved: hub not connected.";
 }
 
 $("enabled").onchange = () => {

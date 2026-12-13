@@ -12,6 +12,7 @@ function send(msg) {
 }
 
 function connect() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   ws = new WebSocket(HUB_URL);
   ws.onopen = async () => {
     connected = true;
@@ -22,6 +23,7 @@ function connect() {
   };
   ws.onmessage = (event) => onHubMessage(event.data);
   ws.onclose = () => {
+    if (connected) unmuteOurTabs(); // hub gone: don't leave tabs silent
     connected = false;
     setTimeout(connect, 3000);
   };
@@ -32,7 +34,29 @@ function connect() {
 // The hub may stay quiet for minutes, so we send a tiny message every 20s.
 setInterval(() => send({ type: "ping" }), 20000);
 
+// While the hub is down the worker can be stopped, killing the setTimeout
+// retry. An alarm wakes it up again to retry.
+chrome.alarms.create("reconnect", { periodInMinutes: 0.5 });
+chrome.alarms.onAlarm.addListener(connect);
+
 connect(); // top level: a restarted worker reconnects right away
+
+// Tabs open before install/reload have no content script: inject it.
+chrome.runtime.onInstalled.addListener(async () => {
+  for (const tab of await chrome.tabs.query({})) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ["content.js"] })
+      .catch(() => {}); // chrome:// pages etc. can't be scripted
+  }
+});
+
+const mutedByUs = (tab) => !!(tab.mutedInfo && tab.mutedInfo.muted &&
+  tab.mutedInfo.reason === "extension" && tab.mutedInfo.extensionId === chrome.runtime.id);
+
+function unmuteOurTabs() {
+  chrome.tabs.query({}).then((tabs) => {
+    for (const t of tabs) if (mutedByUs(t)) chrome.tabs.update(t.id, { muted: false }).catch(() => {});
+  });
+}
 
 // Sends `focus` for the active tab of a window, if that window has focus.
 async function focusActiveTab(windowId) {
@@ -49,8 +73,12 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
   else focusActiveTab(windowId);
 });
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.url) send({ type: "updated", tabId, url: changeInfo.url });
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (!changeInfo.url) return;
+  // New page: drop our mute. If the tab is still managed and not playing,
+  // the hub's next pause mutes it again.
+  if (mutedByUs(tab)) chrome.tabs.update(tabId, { muted: false }).catch(() => {});
+  send({ type: "updated", tabId, url: changeInfo.url });
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => send({ type: "closed", tabId }));
@@ -74,8 +102,7 @@ function onHubMessage(data) {
 // Asks content.js (all frames) to pause/play. If no frame has a media
 // element, or the page cannot be scripted, mute/unmute the whole tab instead.
 async function setMedia(tabId, type) {
-  const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (!tab) return; // not a tab of this browser
+  if (!(await chrome.tabs.get(tabId).catch(() => null))) return; // not a tab of this browser
 
   let count = 0;
   try {
@@ -85,18 +112,22 @@ async function setMedia(tabId, type) {
     count = 0; // no content script answered
   }
 
-  const mutedByUs = tab.mutedInfo && tab.mutedInfo.muted &&
-    tab.mutedInfo.reason === "extension" && tab.mutedInfo.extensionId === chrome.runtime.id;
-
+  // Read the tab again now, so the mute decision uses fresh state.
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return;
   if (type === "pause" && count === 0 && !tab.mutedInfo?.muted) {
     chrome.tabs.update(tabId, { muted: true }).catch(() => {});
-  } else if (type === "play" && mutedByUs) {
+  } else if (type === "play" && mutedByUs(tab)) {
     chrome.tabs.update(tabId, { muted: false }).catch(() => {});
   }
 }
 
 // Popup <-> background
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender.id !== chrome.runtime.id || sender.tab) return; // popup only, never a page
   if (msg.type === "getState") sendResponse({ connected, config, playing });
-  else if (msg.type === "saveConfig") send({ type: "setConfig", config: msg.config });
+  else if (msg.type === "saveConfig") {
+    send({ type: "setConfig", config: msg.config });
+    sendResponse({ ok: connected });
+  }
 });

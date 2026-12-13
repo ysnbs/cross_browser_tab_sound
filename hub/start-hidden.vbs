@@ -2,4 +2,4 @@
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 shell.CurrentDirectory = fso.GetParentFolderName(WScript.ScriptFullName)
-shell.Run "node server.js", 0, False
+shell.Run "cmd /c node server.js 2>> hub-errors.log", 0, False

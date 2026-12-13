@@ -1,5 +1,5 @@
 // Loads background.js in a vm with a fake `chrome` and `WebSocket`.
-// Run: node --test extension/test
+// Run: node --test "extension/test/*.test.js"
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -7,6 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const CODE = fs.readFileSync(path.join(__dirname, "..", "background.js"), "utf8");
+const POPUP = { id: "me" }; // popup sender: our id, no tab
 const tick = () => new Promise((r) => setImmediate(r));
 const event = () => {
   const fns = [];
@@ -21,11 +22,14 @@ function load({ reply = { count: 0 } } = {}) {
   const sockets = [];
   const updates = [];
   class WebSocket {
+    static OPEN = 1; static CONNECTING = 0;
     constructor(url) { this.url = url; this.sent = []; sockets.push(this); }
     send(s) { this.sent.push(JSON.parse(s)); }
   }
   const chrome = {
-    runtime: { id: "me", onMessage: event() },
+    runtime: { id: "me", onMessage: event(), onInstalled: event() },
+    alarms: { create: () => {}, onAlarm: event() },
+    scripting: { executeScript: async () => {} },
     tabs: {
       onActivated: event(), onUpdated: event(), onRemoved: event(),
       query: async () => tabs,
@@ -79,7 +83,7 @@ test("updated and closed", async () => {
   const { chrome, ws } = await opened();
   ws.sent.length = 0;
   chrome.tabs.onUpdated.fire(2, { status: "loading" });
-  chrome.tabs.onUpdated.fire(2, { url: "https://a.com/" });
+  chrome.tabs.onUpdated.fire(2, { url: "https://a.com/" }, { id: 2, mutedInfo: { muted: false } });
   chrome.tabs.onRemoved.fire(2);
   assert.deepStrictEqual(ws.sent, [{ type: "updated", tabId: 2, url: "https://a.com/" }, { type: "closed", tabId: 2 }]);
 });
@@ -106,15 +110,31 @@ test("getState returns connected, config, playing; saveConfig forwards", async (
   ws.onmessage({ data: JSON.stringify({ type: "config", config }) });
   ws.onmessage({ data: JSON.stringify({ type: "playing", tab: { browser: "edge", tabId: 5 } }) });
   let state;
-  chrome.runtime.onMessage.fire({ type: "getState" }, {}, (s) => { state = s; });
+  chrome.runtime.onMessage.fire({ type: "getState" }, POPUP, (s) => { state = s; });
   assert.deepStrictEqual(JSON.parse(JSON.stringify(state)),
     { connected: true, config, playing: { browser: "edge", tabId: 5 } });
 
   ws.sent.length = 0;
-  chrome.runtime.onMessage.fire({ type: "saveConfig", config }, {}, () => {});
+  chrome.runtime.onMessage.fire({ type: "saveConfig", config }, POPUP, () => {});
   assert.deepStrictEqual(ws.sent, [{ type: "setConfig", config }]);
 
   ws.onclose();
-  chrome.runtime.onMessage.fire({ type: "getState" }, {}, (s) => { state = s; });
+  chrome.runtime.onMessage.fire({ type: "getState" }, POPUP, (s) => { state = s; });
   assert.strictEqual(state.connected, false);
+});
+
+test("messages from a page (sender.tab) are ignored", async () => {
+  const { chrome, ws } = await opened();
+  const before = ws.sent.length;
+  let answered = false;
+  chrome.runtime.onMessage.fire({ type: "saveConfig", config: {} }, { id: "me", tab: { id: 1 } }, () => { answered = true; });
+  assert.strictEqual(ws.sent.length, before);
+  assert.strictEqual(answered, false);
+});
+
+test("url change unmutes a tab we muted", async () => {
+  const { chrome, updates } = await opened();
+  const tab = { id: 2, mutedInfo: { muted: true, reason: "extension", extensionId: "me" } };
+  chrome.tabs.onUpdated.fire(2, { url: "https://youtube.com/" }, tab);
+  assert.deepStrictEqual(updates.at(-1), { id: 2, muted: false });
 });

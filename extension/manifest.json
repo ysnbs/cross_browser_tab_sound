@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Plays media only in the tab with the highest priority. Talks to a local hub.",
   "minimum_chrome_version": "116",
-  "permissions": ["tabs", "scripting", "storage"],
+  "permissions": ["tabs", "scripting", "alarms"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [

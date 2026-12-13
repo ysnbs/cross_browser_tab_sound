@@ -34,7 +34,8 @@ The extension only reacts to `play` and `pause` for tabs that exist in its own b
 The popup never opens a socket. It talks to the background worker with `chrome.runtime.sendMessage`:
 
 - `{type:"getState"}` returns `{connected, config, playing}`.
-- `{type:"saveConfig", config}`: the background forwards it to the hub as `setConfig`.
+- `{type:"saveConfig", config}`: the background forwards it to the hub as `setConfig` and answers `{ok: connected}`.
+- The background only answers messages from the popup (`sender.id` is ours and there is no `sender.tab`).
 - "Enabled" on/off is `saveConfig` with `config.enabled` flipped.
 - "Manage this tab" adds a rule for the current tab's site and calls `saveConfig`.
 - When the hub is down, `connected` is false and `saveConfig` is dropped. The popup shows "not connected".
@@ -67,7 +68,8 @@ Focus rules, applied before `decide` runs:
 - `focus` with a `tabId`: that browser becomes `focusedBrowser`, `focused` is set, the tab's `lastFocused = Date.now()`.
 - `focus` with `tabId: null` from browser X: only matters if `focusedBrowser === X` → `focused = null`, `focusedBrowser = null`. Otherwise ignored (stops Chrome's "lost focus" from cancelling Edge's focus).
 - `updated`: change the tab's url. `closed`: remove the tab; if it was `focused`, set `focused = null`.
-- A socket closing removes that browser's tabs. If it was `focusedBrowser`, clear `focused` and `focusedBrowser`.
+- A socket closing removes that browser's tabs. If it was `focusedBrowser`, clear `focused` and `focusedBrowser`. `decide` is **not** run on close, so the winner is kept across a quick reconnect (worker restart).
+- Messages from a socket that was replaced by a newer `hello` for the same browser are ignored.
 
 ## Decision rule (pure function, `hub/decide.js`)
 
@@ -86,11 +88,13 @@ Only managed tabs are ever in `play` or `pause`. After `decide`, the hub stores 
 Lives only in `content.js`:
 - On `pause`: pause each playing `video, audio` element and add it to a `pausedByUs` set.
 - On `play`: call `play()` only on elements in `pausedByUs`, then remove them from the set.
-- Tabs with no media element: background.js mutes on `pause` and unmutes on `play` with `chrome.tabs.update(tabId, {muted})`.
+- Any `play` event on an element (user, media keys) removes it from `pausedByUs`.
+- Tabs with no media element: background.js mutes on `pause` and unmutes on `play` with `chrome.tabs.update(tabId, {muted})` (only tabs it muted itself). It also unmutes its tabs when the URL changes or the hub disconnects.
 
 ## Security
 
-- Hub listens on `127.0.0.1` only.
+- Hub listens on `127.0.0.1` only, `maxPayload` 64 KiB, and saves only known config fields.
+- Known limit: any installed extension may connect (the extension id is not pinned).
 - `verifyClient` accepts only `Origin` starting with `chrome-extension://` or `extension://`; others get 403.
 - Malformed messages (bad JSON, unknown `type`, wrong field type, bad `hello.browser`) are ignored without crashing or answering.
 - Nothing from a message is ever executed; data is used as strings/numbers only.

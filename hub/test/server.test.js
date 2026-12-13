@@ -117,3 +117,25 @@ test('hub integration', async (t) => {
     assert.deepStrictEqual(JSON.parse(fs.readFileSync(configPath, 'utf8')), next);
   });
 });
+
+test('two sockets as "chrome": the stale one cannot crash the hub', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+  const hub = await start({ port: 0, configPath: path.join(dir, 'config.json') });
+  try {
+    const a = await connect(hub.port);
+    send(a, { type: 'hello', browser: 'chrome', tabs: [{ id: 1, url: UDEMY }] });
+    const b = await connect(hub.port);
+    send(b, { type: 'hello', browser: 'chrome', tabs: [{ id: 2, url: YT }] });
+    await waitFor(() => hub.state.browsers.chrome && hub.state.browsers.chrome.tabs[0].id === 2);
+    b.close();
+    await waitFor(() => !hub.state.browsers.chrome);
+    send(a, { type: 'focus', tabId: 1, url: UDEMY }); // stale socket: ignored
+    send(a, { type: 'updated', tabId: 1, url: UDEMY });
+    const c = await connect(hub.port); // hub still alive
+    send(c, { type: 'hello', browser: 'chrome', tabs: [] });
+    await waitFor(() => hub.state.browsers.chrome);
+    a.close(); c.close();
+  } finally {
+    await hub.close();
+  }
+});

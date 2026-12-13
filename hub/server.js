@@ -40,7 +40,10 @@ function loadConfig(file) {
   try {
     const c = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (validConfig(c)) return c;
-  } catch {}
+    console.warn('config.json has a wrong shape, using defaults');
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.warn(`config.json unreadable (${e.message}), using defaults`);
+  }
   return DEFAULT_CONFIG;
 }
 
@@ -88,6 +91,7 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
   const wss = new WebSocketServer({
     host: '127.0.0.1',
     port,
+    maxPayload: 64 * 1024, // messages are tiny; refuse huge ones
     verifyClient: (info, cb) => {
       const origin = info.origin || '';
       const ok = origin.startsWith('chrome-extension://') || origin.startsWith('extension://');
@@ -121,7 +125,11 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
       if (!validMessage(m)) return;
 
       if (m.type === 'setConfig') {
-        config = m.config;
+        // Keep only known fields, so nothing extra ends up in the file.
+        config = {
+          enabled: m.config.enabled,
+          rules: m.config.rules.map(({ pattern, priority, fallback }) => ({ pattern, priority, fallback })),
+        };
         try { fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); } catch (e) { console.error('config write failed:', e.message); }
         broadcast({ type: 'config', config });
         return update();
@@ -130,26 +138,35 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
         browser = m.browser;
         sockets[browser] = ws;
       }
-      if (!browser) return; // tab messages before hello are ignored
-      applyMessage(state, browser, m);
-      update();
+      // Ignore tab messages before hello, and from a socket replaced by a newer one.
+      if (!browser || sockets[browser] !== ws) return;
+      try {
+        applyMessage(state, browser, m);
+        update();
+      } catch (e) {
+        console.error('hub error:', e.message);
+      }
     });
 
     ws.on('close', () => {
       if (!browser || sockets[browser] !== ws) return; // replaced by a newer socket
       delete sockets[browser];
       dropBrowser(state, browser);
-      update();
+      // No update() here: keep the winner, so a quick reconnect (worker
+      // restart) doesn't move playback to the other browser.
     });
     ws.on('error', () => {});
   });
 
   return new Promise((resolve, reject) => {
     wss.once('error', reject);
-    wss.once('listening', () => resolve({
-      wss, state, port: wss.address().port,
-      close: () => new Promise((done) => { wss.clients.forEach((ws) => ws.terminate()); wss.close(done); }),
-    }));
+    wss.once('listening', () => {
+      wss.on('error', (e) => console.error('hub error:', e.message));
+      resolve({
+        wss, state, port: wss.address().port,
+        close: () => new Promise((done) => { wss.clients.forEach((ws) => ws.terminate()); wss.close(done); }),
+      });
+    });
   });
 }
 
