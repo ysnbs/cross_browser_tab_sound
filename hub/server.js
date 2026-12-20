@@ -6,6 +6,7 @@ const { decide } = require('./decide');
 
 const BROWSERS = ['chrome', 'edge'];
 const MAX_TABS = 50;
+const DEBUG = process.env.TAB_SOUND_DEBUG === '1'; // log tab messages and decisions
 const defaultConfig = () => ({ enabled: true, tabs: [] });
 
 const isTabId = (v) => Number.isInteger(v);
@@ -208,6 +209,7 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
     for (const t of result.play) sendCommand('play', t);
     for (const t of result.pause) sendCommand('pause', t);
     if (changed) broadcast({ type: 'playing', tab: state.winner });
+    if (DEBUG) console.log('  winner', JSON.stringify(result.winner), 'pause', JSON.stringify(result.pause));
   }
 
   wss.on('connection', (ws) => {
@@ -218,6 +220,7 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
     ws.on('message', (data) => {
       let m;
       try { m = JSON.parse(String(data)); } catch { return; }
+      if (DEBUG && m.type !== 'ping') console.log(browser || '?', JSON.stringify(m).slice(0, 200));
       if (!validMessage(m)) return;
 
       if (m.type === 'setConfig') {

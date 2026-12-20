@@ -98,9 +98,6 @@ footer { display: flex; gap: 8px; margin-top: 14px; }
 .btn { flex: 1; height: 34px; border-radius: 8px; font-weight: 600; cursor: pointer; }
 .secondary { border: 1px solid var(--border); background: var(--card); }
 .secondary:hover:not(:disabled) { border-color: var(--ring); }
-.primary { border: 1px solid var(--primary); background: var(--card); color: var(--accent); }
-.primary.dirty { background: var(--primary); color: #fff; }
-.primary.dirty:hover:not(:disabled) { background: var(--primary-hover); }
 .message { min-height: 18px; margin-top: 8px; font-size: 12px; text-align: center; }
 .message.ok { color: var(--ok); }
 .message.error { color: var(--err); }

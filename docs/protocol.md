@@ -38,6 +38,7 @@ The popup never opens a socket. It talks to the background worker with `chrome.r
 - The background only answers messages from the popup (`sender.id` is ours and there is no `sender.tab`).
 - "Enabled" on/off is `saveConfig` with `config.enabled` flipped.
 - "Add this tab" appends `{browser, tabId, url, title, priority: 1, fallback: 0}` for the current tab to `config.tabs` and calls `saveConfig`. No other message type is needed.
+- Every edit in the popup (priority, fallback, remove) is sent right away with `saveConfig`; there is no Save button.
 - When the hub is down, `connected` is false and `saveConfig` is dropped. The popup shows "not connected".
 
 ## Config (`hub/config.json`)

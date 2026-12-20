@@ -3,7 +3,6 @@ const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
 const $ = (id) => document.getElementById(id);
 let config = { enabled: true, tabs: [] };
 let connected = false;
-let dirty = false;
 let current = null; // the active tab of this window
 
 // SVG icons: constant path data only.
@@ -69,7 +68,7 @@ async function load() {
   $("status").className = "pill " + (connected ? "on" : "off");
   $("statusText").textContent = connected ? "Connected" : "Hub not running";
   $("help").hidden = connected;
-  for (const id of ["enabled", "save"]) $(id).disabled = !connected;
+  $("enabled").disabled = !connected;
   render();
   $("playing").textContent = connected ? await describe(state.playing) : "Unknown (hub offline)";
   $("playing").className = connected && state.playing ? "" : "muted";
@@ -80,12 +79,6 @@ async function describe(tab) {
   if (tab.browser !== BROWSER) return "a tab in " + tab.browser;
   const t = await chrome.tabs.get(tab.tabId).catch(() => null);
   return t ? t.title || t.url : "tab " + tab.tabId;
-}
-
-function setDirty(value) {
-  dirty = value;
-  $("save").textContent = dirty ? "Save changes" : "Save";
-  $("save").classList.toggle("dirty", dirty);
 }
 
 function setMessage(text, kind = "") {
@@ -99,8 +92,8 @@ const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/,
 function setFallback(entry, n) {
   if (n) for (const other of config.tabs) if (other.fallback === n) other.fallback = 0;
   entry.fallback = n;
-  setDirty(true);
   render({ entry, fallback: n });
+  save();
 }
 
 function fallbackControl(entry, i) {
@@ -138,12 +131,12 @@ function render(focus) {
     const text = el("div", "entry-text");
     text.append(name, url);
     const top = el("div", "entry-top");
-    top.append(text, iconButton("trash", "Remove tab", () => { config.tabs.splice(i, 1); setDirty(true); render(); }, "danger"));
+    top.append(text, iconButton("trash", "Remove tab", () => { config.tabs.splice(i, 1); render(); save(); }, "danger"));
 
     const step = (delta, act) => () => {
       entry.priority = Math.min(10, Math.max(1, Math.round(Number(entry.priority) + delta) || 1));
-      setDirty(true);
       render({ entry, act });
+      save();
     };
     const minus = iconButton("minus", "Lower priority", step(-1, "minus"));
     const plus = iconButton("plus", "Raise priority", step(1, "plus"));
@@ -170,20 +163,19 @@ function render(focus) {
   $("manage").disabled = !connected || !!managed || config.tabs.length >= 50; // hub limit
 }
 
-// The hub changed the config (tab closed, fallback promoted...): show it,
-// unless the user has unsaved edits.
+// The hub changed the config (tab closed, fallback promoted...): show it.
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg.type === "configChanged" && !dirty && msg.config) {
+  if (msg.type === "configChanged" && msg.config) {
     config = msg.config;
     render();
   }
 });
 
+// Every change is saved right away.
 async function save() {
   const reply = await chrome.runtime.sendMessage({ type: "saveConfig", config }).catch(() => null);
-  render();
-  if (reply && reply.ok) setDirty(false);
-  setMessage(reply && reply.ok ? "Saved" : "Not saved: hub not connected.", reply && reply.ok ? "ok" : "error");
+  if (reply && reply.ok) setMessage("Saved", "ok");
+  else setMessage("Not saved: hub not connected.", "error");
 }
 
 $("enabled").onchange = () => {
@@ -191,14 +183,13 @@ $("enabled").onchange = () => {
   save();
 };
 
-$("save").onclick = save;
-
 $("manage").onclick = () => {
   if (!current || !/^https?:/.test(current.url || "")) {
     setMessage("This tab has no website address.", "error");
     return;
   }
   config.tabs.push({ browser: BROWSER, tabId: current.id, url: current.url, title: current.title || "", priority: 1, fallback: 0 });
+  render();
   save();
 };
 

@@ -27,7 +27,7 @@ Click the extension icon: it should say **Connected**.
 
 ## Managed tabs
 
-Nothing is managed until you add it. Edit the list from the extension popup (saved in `hub/config.json`, shared by both browsers):
+Nothing is managed until you add it. Edit the list from the extension popup. Every change is saved right away (in `hub/config.json`, shared by both browsers):
 
 - **+ Add this tab** adds the tab you are on. Each tab is its own item, so two YouTube tabs can have different settings.
 - **Priority** (1–10): a higher priority wins when you are not on a managed tab and the playing tab was closed.
