@@ -10,7 +10,7 @@ Hub: Node + `ws`, `ws://127.0.0.1:47800`. All messages are flat JSON text frames
 | `focus` | `tabId`, `url` | a tab became the active tab of the focused window |
 | `focus` | `tabId: null` | this browser lost focus (`windows.onFocusChanged` gave `WINDOW_ID_NONE`) |
 | `updated` | `tabId`, `url` | a tab's URL changed |
-| `closed` | `tabId`, `keep` | a tab was closed; `keep: true` when its whole window (or the browser) closed |
+| `closed` | `tabId`, `keep` | a tab was closed; `keep: true` when the browser is shutting down (its last window closed) |
 | `setConfig` | `config` | the popup added, changed or removed a managed tab, or flipped on/off |
 | `ping` | — | every 20s, keeps the MV3 worker alive; the hub ignores it |
 
@@ -77,9 +77,9 @@ Focus rules, applied before `decide` runs:
 - Messages from a socket that was replaced by a newer `hello` for the same browser are ignored.
 
 Config changes made by the hub, also before `decide` runs:
-- `hello` (browser connects or restarts): for each entry of that browser, keep its `tabId` if that tab is open with the same url; else bind it to an open tab, not bound by another entry, with exactly the same url; else `tabId = null` (the entry is kept).
+- `hello` (browser connects or restarts): for each entry of that browser, keep its `tabId` if that tab is open on the same site (host), taking the tab's current url (a playlist may have moved on); else bind it to an open tab, not bound by another entry, with exactly the same url; else `tabId = null` (the entry is kept).
 - `updated` on a managed tab: the entry's `url` follows it (the latest url is what is remembered).
-- `closed` on a managed tab: the entry is removed. If it was fallback 1, the fallback 2 entry becomes fallback 1. `decide` then runs, so if the focused tab is unmanaged the new fallback 1 plays at once. With `keep: true` (window closed) the entry is kept with `tabId: null` instead, so it is rebound on restore; fallbacks are not renumbered.
+- `closed` on a managed tab: the entry is removed. If it was fallback 1, the fallback 2 entry becomes fallback 1. `decide` then runs, so if the focused tab is unmanaged the new fallback 1 plays at once. With `keep: true` (browser shutting down) the entry is kept with `tabId: null` instead, so it is rebound on restore; fallbacks are not renumbered.
 - Recently closed (Ctrl+Shift+T): a normal `closed` also puts the entry (with its priority and fallback) in an in-memory list of the last 5 closed entries. When a **new** tab of the same browser (one the hub had no web page for yet) reports `updated`/`focus` with exactly that url, the entry comes back with the new tab id and its old priority. Its old fallback number comes back only if that slot is free, or is still held by the tab promoted when it closed (that tab goes back to 2); otherwise it comes back as 0. The extension sends `updated` from `tabs.onCreated` too, so lazily restored background tabs are matched. `setConfig` drops remembered entries whose url is now in the config. The list is lost when the hub restarts.
 - Any such change → config written to file and broadcast as `config`.
 

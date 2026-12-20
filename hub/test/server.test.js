@@ -363,3 +363,12 @@ test('Ctrl+Shift+T over the socket: closed tab reopened with a new id gets its s
     await hub.close();
   }
 });
+
+test('reconnect: same tab id on the same site stays bound and takes the new url', () => {
+  const config = { enabled: true, tabs: [entryOf('edge', 5, 'https://y.com/watch?v=a&index=3', 1, 1)] };
+  applyToConfig(config, 'edge', { type: 'hello', tabs: [{ id: 5, url: 'https://y.com/watch?v=b&index=5' }] });
+  assert.strictEqual(config.tabs[0].tabId, 5);
+  assert.strictEqual(config.tabs[0].url, 'https://y.com/watch?v=b&index=5');
+  applyToConfig(config, 'edge', { type: 'hello', tabs: [{ id: 5, url: 'https://other.com/' }] });
+  assert.strictEqual(config.tabs[0].tabId, null); // same id, other site: not the same thing any more
+});

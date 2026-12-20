@@ -97,8 +97,9 @@ chrome.tabs.onCreated.addListener((tab) => {
 });
 
 chrome.tabs.onRemoved.addListener(async (tabId, info) => {
-  const shuttingDown = !!(info && info.isWindowClosing) &&
-    (await chrome.windows.getAll().catch(() => [])).length === 0;
+  // The closing window is still listed while its tabs close: count only the others.
+  const others = (await chrome.windows.getAll().catch(() => [])).filter((w) => w.id !== info.windowId);
+  const shuttingDown = !!info.isWindowClosing && others.length === 0;
   send({ type: "closed", tabId, keep: shuttingDown });
 });
 

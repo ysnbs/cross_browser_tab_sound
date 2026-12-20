@@ -86,12 +86,13 @@ test("updated and closed", async () => {
   ws.sent.length = 0;
   chrome.tabs.onUpdated.fire(2, { status: "loading" });
   chrome.tabs.onUpdated.fire(2, { url: "https://a.com/" }, { id: 2, mutedInfo: { muted: false } });
-  chrome.tabs.onRemoved.fire(2, { isWindowClosing: false });
+  chrome.tabs.onRemoved.fire(2, { isWindowClosing: false, windowId: 10 });
   await tick();
-  chrome.tabs.onRemoved.fire(3, { isWindowClosing: true }); // a window closes, others stay
+  windowsLeft = [{ id: 10 }, { id: 11 }];
+  chrome.tabs.onRemoved.fire(3, { isWindowClosing: true, windowId: 11 }); // a window closes, others stay
   await tick();
-  windowsLeft = []; // browser shutting down
-  chrome.tabs.onRemoved.fire(1, { isWindowClosing: true });
+  windowsLeft = [{ id: 10 }]; // browser shutting down: the closing window is still listed
+  chrome.tabs.onRemoved.fire(1, { isWindowClosing: true, windowId: 10 });
   await tick(); await tick();
   windowsLeft = [{ id: 10 }];
   assert.deepStrictEqual(ws.sent, [{ type: "updated", tabId: 2, url: "https://a.com/" },

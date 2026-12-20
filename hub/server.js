@@ -95,11 +95,19 @@ function applyMessage(state, browser, m, now = Date.now()) {
   }
 }
 
-// Rebind this browser's entries to its open tabs: same id if the url still matches,
-// else an open unbound tab with exactly the same url, else null.
+const host = (url) => { try { return new URL(url).host; } catch { return null; } };
+
+// Rebind this browser's entries to its open tabs: same id if still on the same site
+// (a playlist may have moved on while the hub was not listening), else an open
+// unbound tab with exactly the same url, else null.
 function rebind(config, browser, tabs) {
   const mine = config.tabs.filter((e) => e.browser === browser);
-  const kept = mine.filter((e) => tabs.some((t) => t.id === e.tabId && t.url === e.url));
+  const kept = mine.filter((e) => {
+    const t = tabs.find((x) => x.id === e.tabId);
+    if (!t || !host(t.url) || host(t.url) !== host(e.url)) return false;
+    e.url = t.url;
+    return true;
+  });
   const used = new Set(kept.map((e) => e.tabId));
   for (const e of mine) {
     if (kept.includes(e)) continue;
