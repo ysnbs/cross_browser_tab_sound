@@ -1,9 +1,10 @@
-// Popup: shows hub state and edits the rules. Talks only to background.js.
+// Popup: shows hub state and edits the managed tabs. Talks only to background.js.
 const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
 const $ = (id) => document.getElementById(id);
-let config = { enabled: true, rules: [] };
+let config = { enabled: true, tabs: [] };
 let connected = false;
 let dirty = false;
+let current = null; // the active tab of this window
 
 // SVG icons: constant path data only.
 const ICONS = {
@@ -48,6 +49,7 @@ async function getState() {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const isHere = (entry) => entry.browser === BROWSER && entry.tabId !== null;
 
 async function load() {
   let state = await getState();
@@ -58,11 +60,16 @@ async function load() {
   }
   connected = state.connected;
   if (state.config) config = state.config;
+  [current] = await chrome.tabs.query({ active: true, currentWindow: true });
+  for (const entry of config.tabs.filter(isHere)) {
+    const live = await chrome.tabs.get(entry.tabId).catch(() => null);
+    if (live && live.title) entry.title = live.title;
+  }
   $("enabled").checked = config.enabled !== false;
   $("status").className = "pill " + (connected ? "on" : "off");
   $("statusText").textContent = connected ? "Connected" : "Hub not running";
   $("help").hidden = connected;
-  for (const id of ["enabled", "manage", "save"]) $(id).disabled = !connected;
+  for (const id of ["enabled", "save"]) $(id).disabled = !connected;
   render();
   $("playing").textContent = connected ? await describe(state.playing) : "Unknown (hub offline)";
   $("playing").className = connected && state.playing ? "" : "muted";
@@ -86,54 +93,93 @@ function setMessage(text, kind = "") {
   $("message").className = "message " + kind;
 }
 
+// "youtube.com/watch?v=a": the query tells two tabs of one site apart.
+const shortUrl = (url) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+
+function setFallback(entry, n) {
+  if (n) for (const other of config.tabs) if (other.fallback === n) other.fallback = 0;
+  entry.fallback = n;
+  setDirty(true);
+  render({ entry, fallback: n });
+}
+
+function fallbackControl(entry, i) {
+  const group = el("div", "segmented");
+  group.setAttribute("role", "radiogroup");
+  group.setAttribute("aria-label", "Fallback");
+  group.title = "Fallback 1 plays while you are on a tab that is not managed; 2 plays if 1 is not open";
+  [0, 1, 2].forEach((n) => {
+    const label = el("label");
+    const radio = el("input");
+    Object.assign(radio, { type: "radio", name: "fallback" + i, checked: entry.fallback === n, disabled: !connected });
+    radio.setAttribute("aria-label", n ? "Fallback " + n : "No fallback");
+    radio.onchange = () => setFallback(entry, n);
+    label.append(radio, el("span", "", n ? String(n) : "Off"));
+    group.append(label);
+  });
+  return group;
+}
+
 function render(focus) {
-  const list = $("rules");
+  const list = $("tabs");
   list.replaceChildren();
-  config.rules.sort((a, b) => b.priority - a.priority); // highest first: order shows rank
-  $("count").textContent = config.rules.length;
-  config.rules.forEach((rule, i) => {
-    const card = el("div", "card rule");
-    const pattern = el("input", "pattern");
-    Object.assign(pattern, { value: rule.pattern, placeholder: "e.g. youtube.com/watch", disabled: !connected });
-    pattern.setAttribute("aria-label", "URL pattern");
-    pattern.oninput = () => { rule.pattern = pattern.value.trim(); setDirty(true); };
-    const top = el("div", "rule-top");
-    top.append(pattern);
-    if (i === 0 && config.rules.length > 1) top.append(el("span", "badge", "Top"));
-    top.append(iconButton("trash", "Delete rule", () => { config.rules.splice(i, 1); setDirty(true); render(); }, "danger"));
+  config.tabs.sort((a, b) => b.priority - a.priority); // highest first: order shows rank
+  $("count").textContent = config.tabs.length;
+  config.tabs.forEach((entry, i) => {
+    const card = el("div", "card entry");
+    const name = el("div", "entry-name");
+    const title = el("span", "entry-title", entry.title || shortUrl(entry.url));
+    title.title = entry.title || entry.url;
+    name.append(title, el("span", "tag", entry.browser === "edge" ? "Edge" : "Chrome"));
+    if (entry.tabId === null) name.append(el("span", "tag closed", "Not open"));
+    if (i === 0 && config.tabs.length > 1) name.append(el("span", "badge", "Top"));
+    const url = el("div", "entry-url", shortUrl(entry.url));
+    url.title = entry.url;
+    const text = el("div", "entry-text");
+    text.append(name, url);
+    const top = el("div", "entry-top");
+    top.append(text, iconButton("trash", "Remove tab", () => { config.tabs.splice(i, 1); setDirty(true); render(); }, "danger"));
 
     const step = (delta, act) => () => {
-      rule.priority = Math.min(10, Math.max(1, Math.round(Number(rule.priority) + delta) || 1));
+      entry.priority = Math.min(10, Math.max(1, Math.round(Number(entry.priority) + delta) || 1));
       setDirty(true);
-      render({ rule, act });
+      render({ entry, act });
     };
     const minus = iconButton("minus", "Lower priority", step(-1, "minus"));
     const plus = iconButton("plus", "Raise priority", step(1, "plus"));
-    minus.disabled ||= rule.priority <= 1;
-    plus.disabled ||= rule.priority >= 10;
+    minus.disabled ||= entry.priority <= 1;
+    plus.disabled ||= entry.priority >= 10;
     const stepper = el("div", "stepper");
-    stepper.append(el("span", "label", "Priority"), minus, el("span", "value", rule.priority), plus);
+    stepper.append(el("span", "label", "Priority"), minus, el("span", "value", entry.priority), plus);
 
-    const fallbackLabel = el("label", "fallback");
-    fallbackLabel.title = "Fallback: keeps playing while you are on a tab with no rule";
-    const fallback = el("input", "switch small");
-    Object.assign(fallback, { type: "checkbox", checked: rule.fallback, disabled: !connected });
-    fallback.onchange = () => { rule.fallback = fallback.checked; setDirty(true); };
-    fallbackLabel.append(fallback, "Fallback");
-
-    const bottom = el("div", "rule-bottom");
-    bottom.append(stepper, fallbackLabel);
+    const fallback = fallbackControl(entry, i);
+    const bottom = el("div", "entry-bottom");
+    bottom.append(stepper, fallback);
     card.append(top, bottom);
     list.append(card);
-    if (focus && focus.rule === rule) (focus.act === "minus" ? minus : plus).focus();
+    if (focus && focus.entry === entry) {
+      if (focus.act) (focus.act === "minus" ? minus : plus).focus();
+      else fallback.querySelectorAll("input")[focus.fallback].focus();
+    }
   });
-  if (config.rules.length === 0) {
-    list.append(el("div", "card empty", "No rules yet. Open a site and click “Add this tab”."));
+  if (config.tabs.length === 0) {
+    list.append(el("div", "card empty", "No managed tabs. Open a tab and click “Add this tab”."));
   }
+  const managed = current && config.tabs.some((t) => t.browser === BROWSER && t.tabId === current.id);
+  $("manage").textContent = managed ? "This tab is managed" : "+ Add this tab";
+  $("manage").disabled = !connected || !!managed || config.tabs.length >= 50; // hub limit
 }
 
+// The hub changed the config (tab closed, fallback promoted...): show it,
+// unless the user has unsaved edits.
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === "configChanged" && !dirty && msg.config) {
+    config = msg.config;
+    render();
+  }
+});
+
 async function save() {
-  config.rules = config.rules.filter((r) => r.pattern !== ""); // "" would match every URL
   const reply = await chrome.runtime.sendMessage({ type: "saveConfig", config }).catch(() => null);
   render();
   if (reply && reply.ok) setDirty(false);
@@ -147,17 +193,12 @@ $("enabled").onchange = () => {
 
 $("save").onclick = save;
 
-$("manage").onclick = async () => {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let host = "";
-  try {
-    host = new URL(tab.url).hostname;
-  } catch {}
-  if (!host) {
+$("manage").onclick = () => {
+  if (!current || !/^https?:/.test(current.url || "")) {
     setMessage("This tab has no website address.", "error");
     return;
   }
-  config.rules.push({ pattern: host, priority: 1, fallback: false });
+  config.tabs.push({ browser: BROWSER, tabId: current.id, url: current.url, title: current.title || "", priority: 1, fallback: 0 });
   save();
 };
 

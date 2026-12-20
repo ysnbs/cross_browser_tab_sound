@@ -1,25 +1,15 @@
 // Pure decision logic (see docs/protocol.md). No I/O, no clock.
 
-// Rules whose pattern appears in the url.
-function matchRules(url, config) {
-  return config.rules.filter((r) => String(url).includes(r.pattern));
-}
-
-// Highest priority among matching rules, or null if the tab is unmanaged.
-function priority(url, config) {
-  const hits = matchRules(url, config);
-  return hits.length ? Math.max(...hits.map((r) => r.priority)) : null;
-}
-
-// Every open managed tab as {browser, tabId, url, lastFocused, priority}.
+// Every open managed tab: config entries bound to a tab that is open in a connected browser.
+// Returns [{browser, tabId, url, lastFocused, priority, fallback}].
 function managedTabs(state, config) {
   const list = [];
-  for (const [browser, { tabs }] of Object.entries(state.browsers)) {
-    for (const t of tabs) {
-      const p = priority(t.url, config);
-      if (p === null) continue;
-      list.push({ browser, tabId: t.id, url: t.url, lastFocused: t.lastFocused || 0, priority: p });
-    }
+  for (const e of config.tabs) {
+    const b = state.browsers[e.browser];
+    const t = e.tabId !== null && b && b.tabs.find((x) => x.id === e.tabId);
+    if (!t) continue;
+    list.push({ browser: e.browser, tabId: t.id, url: t.url, lastFocused: t.lastFocused || 0,
+      priority: e.priority, fallback: e.fallback });
   }
   return list;
 }
@@ -41,10 +31,9 @@ function decide(state, config) {
   // 2. Focused tab is managed: it wins.
   let winner = managed.find((t) => same(t, state.focused)) || null;
 
-  // 3. Focused tab is unmanaged: most recently focused fallback tab.
+  // 3. Focused tab is unmanaged: fallback 1 if open, else fallback 2.
   if (!winner && state.focused) {
-    const fallbacks = managed.filter((t) => matchRules(t.url, config).some((r) => r.fallback));
-    winner = best(fallbacks, (a, b) => b.lastFocused - a.lastFocused);
+    winner = managed.find((t) => t.fallback === 1) || managed.find((t) => t.fallback === 2) || null;
   }
 
   // 4. Keep the previous winner if still open, else highest priority (then most recent).
@@ -59,4 +48,4 @@ function decide(state, config) {
   };
 }
 
-module.exports = { decide, matchRules, priority };
+module.exports = { decide, managedTabs };

@@ -14,6 +14,7 @@ const event = () => {
   return { addListener: (f) => fns.push(f), fire: (...a) => fns.map((f) => f(...a)) };
 };
 
+let windowsLeft = [{ id: 10 }];
 function load({ reply = { count: 0 } } = {}) {
   const tabs = [
     { id: 1, url: "https://youtube.com/watch?v=x", active: true, windowId: 10, mutedInfo: { muted: false } },
@@ -27,7 +28,7 @@ function load({ reply = { count: 0 } } = {}) {
     send(s) { this.sent.push(JSON.parse(s)); }
   }
   const chrome = {
-    runtime: { id: "me", onMessage: event(), onInstalled: event() },
+    runtime: { id: "me", onMessage: event(), onInstalled: event(), sendMessage: async () => {} },
     alarms: { create: () => {}, onAlarm: event() },
     scripting: { executeScript: async () => {} },
     tabs: {
@@ -40,6 +41,7 @@ function load({ reply = { count: 0 } } = {}) {
     windows: {
       WINDOW_ID_NONE: -1, onFocusChanged: event(),
       getLastFocused: async () => ({ id: 10, focused: true }),
+      getAll: async () => windowsLeft,
       get: async (id) => ({ id, focused: true, tabs: tabs.filter((t) => t.windowId === id) }),
     },
   };
@@ -84,8 +86,17 @@ test("updated and closed", async () => {
   ws.sent.length = 0;
   chrome.tabs.onUpdated.fire(2, { status: "loading" });
   chrome.tabs.onUpdated.fire(2, { url: "https://a.com/" }, { id: 2, mutedInfo: { muted: false } });
-  chrome.tabs.onRemoved.fire(2);
-  assert.deepStrictEqual(ws.sent, [{ type: "updated", tabId: 2, url: "https://a.com/" }, { type: "closed", tabId: 2 }]);
+  chrome.tabs.onRemoved.fire(2, { isWindowClosing: false });
+  await tick();
+  chrome.tabs.onRemoved.fire(3, { isWindowClosing: true }); // a window closes, others stay
+  await tick();
+  windowsLeft = []; // browser shutting down
+  chrome.tabs.onRemoved.fire(1, { isWindowClosing: true });
+  await tick(); await tick();
+  windowsLeft = [{ id: 10 }];
+  assert.deepStrictEqual(ws.sent, [{ type: "updated", tabId: 2, url: "https://a.com/" },
+    { type: "closed", tabId: 2, keep: false }, { type: "closed", tabId: 3, keep: false },
+    { type: "closed", tabId: 1, keep: true }]);
 });
 
 test("pause with no media mutes the tab", async () => {

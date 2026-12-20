@@ -1,6 +1,6 @@
 # Cross-browser tab sound
 
-Plays sound from **one tab at a time across Chrome and Edge**, chosen by rules you set:
+Plays sound from **one tab at a time across Chrome and Edge**, chosen by the tabs you add:
 
 - You focus a **managed** tab (e.g. a Udemy course) → it plays, every other managed tab (in both browsers) pauses.
 - You focus a tab that is **not managed** (e.g. claude.ai) → your **fallback** tab (e.g. YouTube) plays, the others pause.
@@ -25,18 +25,15 @@ Needs [Node.js](https://nodejs.org) 18+.
 
 Click the extension icon: it should say **Connected**.
 
-## Rules
+## Managed tabs
 
-Edit them from the extension popup (saved in `hub/config.json`, shared by both browsers):
+Nothing is managed until you add it. Edit the list from the extension popup (saved in `hub/config.json`, shared by both browsers):
 
-| pattern | priority | fallback |
-|---|---|---|
-| `udemy.com/course` | 2 | no |
-| `youtube.com/watch` | 1 | yes |
-
-- A tab is managed if its address contains the pattern.
-- A higher priority wins when nothing is focused and the playing tab was closed.
-- *Manage this tab* adds the current site as a rule.
+- **+ Add this tab** adds the tab you are on. Each tab is its own item, so two YouTube tabs can have different settings.
+- **Priority** (1–10): a higher priority wins when you are not on a managed tab and the playing tab was closed.
+- **Fallback** `Off | 1 | 2`: Fallback 1 plays while you are on a tab that is not managed (e.g. claude.ai); if it is not open, Fallback 2 plays. When you close Fallback 1, Fallback 2 becomes Fallback 1 and starts playing.
+- After a browser restart, a tab that opens again with exactly the same address is managed again with the same settings. Until then it shows *Not open*.
+- Tabs you did not add are never paused or played.
 - Turning *Enabled* off lets every tab play normally.
 
 ## Good to know

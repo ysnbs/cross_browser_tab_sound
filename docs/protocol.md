@@ -10,8 +10,8 @@ Hub: Node + `ws`, `ws://127.0.0.1:47800`. All messages are flat JSON text frames
 | `focus` | `tabId`, `url` | a tab became the active tab of the focused window |
 | `focus` | `tabId: null` | this browser lost focus (`windows.onFocusChanged` gave `WINDOW_ID_NONE`) |
 | `updated` | `tabId`, `url` | a tab's URL changed |
-| `closed` | `tabId` | a tab was closed |
-| `setConfig` | `config` | the popup saved rules or flipped on/off |
+| `closed` | `tabId`, `keep` | a tab was closed; `keep: true` when its whole window (or the browser) closed |
+| `setConfig` | `config` | the popup added, changed or removed a managed tab, or flipped on/off |
 | `ping` | — | every 20s, keeps the MV3 worker alive; the hub ignores it |
 
 - Browser name: `navigator.userAgent.includes("Edg/") ? "edge" : "chrome"`.
@@ -24,7 +24,7 @@ Hub: Node + `ws`, `ws://127.0.0.1:47800`. All messages are flat JSON text frames
 |---|---|---|
 | `play` | `tabId` | resume media in that tab |
 | `pause` | `tabId` | pause media in that tab |
-| `config` | `config` | the current config. Sent on connect and after each `setConfig`, to all browsers. |
+| `config` | `config` | the current config. Sent on connect, after each `setConfig` and after every hub-side config change (rebind, url, close), to all browsers. |
 | `playing` | `tab`: {browser, tabId} or null | the current winner. Sent on connect and whenever it changes, to all browsers. |
 
 The extension only reacts to `play` and `pause` for tabs that exist in its own browser.
@@ -37,21 +37,25 @@ The popup never opens a socket. It talks to the background worker with `chrome.r
 - `{type:"saveConfig", config}`: the background forwards it to the hub as `setConfig` and answers `{ok: connected}`.
 - The background only answers messages from the popup (`sender.id` is ours and there is no `sender.tab`).
 - "Enabled" on/off is `saveConfig` with `config.enabled` flipped.
-- "Manage this tab" adds a rule for the current tab's site and calls `saveConfig`.
+- "Add this tab" appends `{browser, tabId, url, title, priority: 1, fallback: 0}` for the current tab to `config.tabs` and calls `saveConfig`. No other message type is needed.
 - When the hub is down, `connected` is false and `saveConfig` is dropped. The popup shows "not connected".
 
 ## Config (`hub/config.json`)
 
 ```json
 { "enabled": true,
-  "rules": [
-    { "pattern": "udemy.com/course",  "priority": 2, "fallback": false },
-    { "pattern": "youtube.com/watch", "priority": 1, "fallback": true } ] }
+  "tabs": [
+    { "browser": "chrome", "tabId": 812, "url": "https://www.udemy.com/course/x/learn/lecture/12", "title": "Udemy – Lecture 12", "priority": 3, "fallback": 0 },
+    { "browser": "edge",   "tabId": 77,  "url": "https://www.youtube.com/watch?v=a", "title": "lofi mix", "priority": 2, "fallback": 1 },
+    { "browser": "edge",   "tabId": 91,  "url": "https://www.youtube.com/watch?v=b", "title": "podcast",  "priority": 1, "fallback": 2 } ] }
 ```
 
-- A tab matches a rule if `url.includes(pattern)`.
-- A tab is **managed** if it matches at least one rule. Its priority is the highest priority among its matching rules. Higher number = higher priority.
-- The hub validates `setConfig` (`enabled` boolean, `rules` array of `{pattern: string, priority: number, fallback: boolean}`). Invalid → ignored. Valid → written to file and broadcast as `config`.
+- Each entry is one specific tab, added by hand. A tab that was not added is never touched. Two tabs on the same site are two entries with their own priority and fallback.
+- `tabId` is the live tab id, or `null` when that tab is not open right now.
+- A tab is **managed** if an entry is bound to it (`browser` + `tabId`) and it is open in a connected browser.
+- `priority` 1–10, higher number = higher priority. `fallback`: 0 = none, 1 = first, 2 = second.
+- Default (and the file in the repo): `{ "enabled": true, "tabs": [] }`. A missing or invalid file uses the default. An old file with `rules` is not valid any more: the hub starts with the default and logs a warning.
+- `setConfig` is validated: `enabled` boolean, `tabs` array of at most 50 entries, `browser` "chrome" or "edge", `tabId` integer or null, `url` and `title` strings, `priority` integer 1–10, `fallback` 0/1/2, at most one entry with fallback 1 and one with fallback 2, no two entries with the same `browser` + `tabId`. Invalid → ignored. Valid → only known fields kept, `title` cut to 200 chars, a bound entry keeps the url the hub already has for it (a stale popup can't overwrite it), then written to file and broadcast as `config`.
 
 ## Hub state
 
@@ -71,13 +75,19 @@ Focus rules, applied before `decide` runs:
 - A socket closing removes that browser's tabs. If it was `focusedBrowser`, clear `focused` and `focusedBrowser`. `decide` is **not** run on close, so the winner is kept across a quick reconnect (worker restart).
 - Messages from a socket that was replaced by a newer `hello` for the same browser are ignored.
 
+Config changes made by the hub, also before `decide` runs:
+- `hello` (browser connects or restarts): for each entry of that browser, keep its `tabId` if that tab is open with the same url; else bind it to an open tab, not bound by another entry, with exactly the same url; else `tabId = null` (the entry is kept).
+- `updated` on a managed tab: the entry's `url` follows it (the latest url is what is remembered).
+- `closed` on a managed tab: the entry is removed. If it was fallback 1, the fallback 2 entry becomes fallback 1. `decide` then runs, so if the focused tab is unmanaged the new fallback 1 plays at once. With `keep: true` (window closed) the entry is kept with `tabId: null` instead, so it is rebound on restore; fallbacks are not renumbered.
+- Any such change → config written to file and broadcast as `config`.
+
 ## Decision rule (pure function, `hub/decide.js`)
 
 `decide(state, config) -> { winner, play: [{browser, tabId}], pause: [{browser, tabId}] }` — no I/O, no clock.
 
 1. `config.enabled === false`: `play` = every managed tab, `pause` = [], `winner = null`.
 2. `focused` is a managed tab: it is the winner.
-3. `focused` is an unmanaged tab: winner = open managed tab matching a `fallback: true` rule with the highest `lastFocused`. None open → step 4.
+3. `focused` is an unmanaged tab: winner = the open entry with `fallback` 1, else the open entry with `fallback` 2. None open → step 4.
 4. `focused` is null, or step 3 found nothing: keep `state.winner` if still open. Else pick the open managed tab with the highest priority, ties by highest `lastFocused`. No managed tabs → `winner = null`.
 5. `play = [winner]` (empty if none). `pause` = every other managed tab, in both browsers.
 

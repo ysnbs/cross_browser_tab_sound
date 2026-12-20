@@ -87,7 +87,13 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   send({ type: "updated", tabId, url: changeInfo.url });
 });
 
-chrome.tabs.onRemoved.addListener((tabId) => send({ type: "closed", tabId }));
+// A tab closed because the browser is shutting down (last window closing) is
+// kept as "Not open", so it can be managed again when it is restored.
+chrome.tabs.onRemoved.addListener(async (tabId, info) => {
+  const shuttingDown = !!(info && info.isWindowClosing) &&
+    (await chrome.windows.getAll().catch(() => [])).length === 0;
+  send({ type: "closed", tabId, keep: shuttingDown });
+});
 
 function onHubMessage(data) {
   let msg;
@@ -97,7 +103,11 @@ function onHubMessage(data) {
     return;
   }
   if (!msg || typeof msg !== "object") return;
-  if (msg.type === "config") config = msg.config;
+  if (msg.type === "config") {
+    config = msg.config;
+    // Let an open popup refresh (no listener when it is closed: ignore the error).
+    chrome.runtime.sendMessage({ type: "configChanged", config }).catch(() => {});
+  }
   else if (msg.type === "playing") playing = msg.tab;
   else if ((msg.type === "play" || msg.type === "pause") && Number.isInteger(msg.tabId)) {
     setMedia(msg.tabId, msg.type);
