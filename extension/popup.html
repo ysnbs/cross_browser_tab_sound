@@ -6,18 +6,34 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <p id="status">Loading...</p>
-  <label class="enabled"><input type="checkbox" id="enabled"> Enabled</label>
+  <header>
+    <span id="logo" class="logo"></span>
+    <h1>Tab Sound Priority</h1>
+    <input type="checkbox" id="enabled" class="switch" role="switch" aria-label="Enabled" title="Turn priority on or off">
+  </header>
 
-  <h2>Rules</h2>
-  <p class="hint">Pattern is part of the URL. Higher priority wins (1-10). Fallback: keeps playing while you are on an unmanaged tab.</p>
+  <p id="status" class="pill"><span class="dot"></span><span id="statusText">Loading...</span></p>
+  <p id="help" class="help" hidden>Start the hub, then reopen this popup. Errors: <code>hub\hub-errors.log</code></p>
+
+  <div class="card playing">
+    <span id="playIcon" class="play-icon"></span>
+    <div class="playing-text">
+      <span class="label">Now playing</span>
+      <span id="playing" class="muted">nothing</span>
+    </div>
+  </div>
+
+  <div class="section-head">
+    <h2>Rules</h2>
+    <span id="count" class="count">0</span>
+  </div>
   <div id="rules"></div>
 
-  <div class="buttons">
-    <button id="manage">Manage this tab</button>
-    <button id="save">Save</button>
-  </div>
-  <p id="message"></p>
+  <footer>
+    <button id="manage" class="btn secondary">+ Add this tab</button>
+    <button id="save" class="btn primary">Save</button>
+  </footer>
+  <p id="message" class="message" aria-live="polite"></p>
   <script src="popup.js"></script>
 </body>
 </html>
