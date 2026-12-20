@@ -307,16 +307,16 @@ test('closing and reopening fallback 1 puts the fallbacks back as they were', ()
   assert.deepStrictEqual(fb, { 'https://y.com/a': 1, 'https://y.com/b': 2 });
 });
 
-test('reopen: other url or other browser is not restored; list capped at 50', () => {
+test('reopen: other url or other browser is not restored; list capped at 5', () => {
   const closed = [];
   const config = { enabled: true, tabs: [] };
-  for (let i = 0; i < 52; i++) {
+  for (let i = 0; i < 7; i++) {
     config.tabs.push(entryOf('edge', i, `https://y.com/${i}`, 1, 0));
     applyToConfig(config, 'edge', { type: 'closed', tabId: i }, closed);
   }
-  assert.strictEqual(closed.length, 50);
+  assert.strictEqual(closed.length, 5);
   applyToConfig(config, 'edge', { type: 'updated', tabId: 99, url: 'https://other.com/' }, closed, true);
-  applyToConfig(config, 'chrome', { type: 'updated', tabId: 98, url: 'https://y.com/51' }, closed, true);
+  applyToConfig(config, 'chrome', { type: 'updated', tabId: 98, url: 'https://y.com/6' }, closed, true);
   applyToConfig(config, 'edge', { type: 'updated', tabId: 97, url: 'https://y.com/0' }, closed, true); // dropped (oldest)
   assert.strictEqual(config.tabs.length, 0);
 });

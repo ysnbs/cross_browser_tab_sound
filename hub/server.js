@@ -108,7 +108,7 @@ function rebind(config, browser, tabs) {
   }
 }
 
-const MAX_CLOSED = 50;
+const MAX_CLOSED = 5;
 
 // Bring a recently closed entry back for a reopened tab (Ctrl+Shift+T).
 // Its old fallback number comes back only if that slot is free, or is still held
