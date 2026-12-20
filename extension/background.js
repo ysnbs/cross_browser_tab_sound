@@ -89,6 +89,13 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 // A tab closed because the browser is shutting down (last window closing) is
 // kept as "Not open", so it can be managed again when it is restored.
+// Restored tabs (Ctrl+Shift+T, reopened window) may load lazily in the
+// background: report their address as soon as they exist.
+chrome.tabs.onCreated.addListener((tab) => {
+  const url = tab.url || tab.pendingUrl;
+  if (url) send({ type: "updated", tabId: tab.id, url });
+});
+
 chrome.tabs.onRemoved.addListener(async (tabId, info) => {
   const shuttingDown = !!(info && info.isWindowClosing) &&
     (await chrome.windows.getAll().catch(() => [])).length === 0;

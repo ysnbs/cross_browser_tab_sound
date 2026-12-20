@@ -32,7 +32,7 @@ function load({ reply = { count: 0 } } = {}) {
     alarms: { create: () => {}, onAlarm: event() },
     scripting: { executeScript: async () => {} },
     tabs: {
-      onActivated: event(), onUpdated: event(), onRemoved: event(),
+      onActivated: event(), onUpdated: event(), onRemoved: event(), onCreated: event(),
       query: async () => tabs,
       get: async (id) => tabs.find((t) => t.id === id) || Promise.reject(new Error("no tab")),
       sendMessage: async () => reply,

@@ -33,6 +33,7 @@ Nothing is managed until you add it. Edit the list from the extension popup (sav
 - **Priority** (1–10): a higher priority wins when you are not on a managed tab and the playing tab was closed.
 - **Fallback** `Off | 1 | 2`: Fallback 1 plays while you are on a tab that is not managed (e.g. claude.ai); if it is not open, Fallback 2 plays. When you close Fallback 1, Fallback 2 becomes Fallback 1 and starts playing.
 - After a browser restart, a tab that opens again with exactly the same address is managed again with the same settings. Until then it shows *Not open*.
+- Closed a managed tab by mistake? Reopen it with **Ctrl+Shift+T** and it gets its priority and fallback back.
 - Tabs you did not add are never paused or played.
 - Turning *Enabled* off lets every tab play normally.
 

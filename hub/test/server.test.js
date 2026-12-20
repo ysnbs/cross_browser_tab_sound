@@ -283,3 +283,83 @@ test('setConfig from a stale popup drops tabs that were closed', async () => {
     await hub.close();
   }
 });
+
+// --- Ctrl+Shift+T: a reopened tab gets its settings back ---
+const entryOf = (browser, tabId, url, priority, fallback) => ({ browser, tabId, url, title: 't', priority, fallback });
+
+test('reopened tab (new id, same url) gets its priority and fallback back', () => {
+  const closed = [];
+  const config = { enabled: true, tabs: [entryOf('edge', 7, 'https://y.com/a', 3, 0)] };
+  applyToConfig(config, 'edge', { type: 'closed', tabId: 7 }, closed);
+  assert.strictEqual(config.tabs.length, 0);
+  applyToConfig(config, 'edge', { type: 'updated', tabId: 70, url: 'https://y.com/a' }, closed, true);
+  assert.deepStrictEqual(config.tabs, [entryOf('edge', 70, 'https://y.com/a', 3, 0)]);
+  assert.strictEqual(closed.length, 0);
+});
+
+test('closing and reopening fallback 1 puts the fallbacks back as they were', () => {
+  const closed = [];
+  const config = { enabled: true, tabs: [entryOf('edge', 1, 'https://y.com/a', 1, 1), entryOf('edge', 2, 'https://y.com/b', 1, 2)] };
+  applyToConfig(config, 'edge', { type: 'closed', tabId: 1 }, closed);
+  assert.strictEqual(config.tabs[0].fallback, 1); // b promoted
+  applyToConfig(config, 'edge', { type: 'focus', tabId: 11, url: 'https://y.com/a' }, closed, true);
+  const fb = Object.fromEntries(config.tabs.map((e) => [e.url, e.fallback]));
+  assert.deepStrictEqual(fb, { 'https://y.com/a': 1, 'https://y.com/b': 2 });
+});
+
+test('reopen: other url or other browser is not restored; list capped at 50', () => {
+  const closed = [];
+  const config = { enabled: true, tabs: [] };
+  for (let i = 0; i < 52; i++) {
+    config.tabs.push(entryOf('edge', i, `https://y.com/${i}`, 1, 0));
+    applyToConfig(config, 'edge', { type: 'closed', tabId: i }, closed);
+  }
+  assert.strictEqual(closed.length, 50);
+  applyToConfig(config, 'edge', { type: 'updated', tabId: 99, url: 'https://other.com/' }, closed, true);
+  applyToConfig(config, 'chrome', { type: 'updated', tabId: 98, url: 'https://y.com/51' }, closed, true);
+  applyToConfig(config, 'edge', { type: 'updated', tabId: 97, url: 'https://y.com/0' }, closed, true); // dropped (oldest)
+  assert.strictEqual(config.tabs.length, 0);
+});
+
+test('reopen: a tab that was already open with that url is not restored', () => {
+  const closed = [];
+  const config = { enabled: true, tabs: [entryOf('edge', 1, 'https://y.com/a', 1, 1)] };
+  applyToConfig(config, 'edge', { type: 'closed', tabId: 1 }, closed);
+  applyToConfig(config, 'edge', { type: 'focus', tabId: 2, url: 'https://y.com/a' }, closed, false);
+  assert.strictEqual(config.tabs.length, 0);
+  assert.strictEqual(closed.length, 1);
+});
+
+test('reopen: a fallback the user changed meanwhile is not taken back', () => {
+  const closed = [];
+  const config = { enabled: true, tabs: [entryOf('edge', 1, 'https://y.com/a', 1, 1), entryOf('edge', 2, 'https://y.com/b', 1, 2)] };
+  applyToConfig(config, 'edge', { type: 'closed', tabId: 1 }, closed); // b -> 1
+  config.tabs.push(entryOf('edge', 3, 'https://y.com/c', 1, 2)); // user sets c as fallback 2
+  applyToConfig(config, 'edge', { type: 'updated', tabId: 9, url: 'https://y.com/a' }, closed, true);
+  const fb = Object.fromEntries(config.tabs.map((e) => [e.url, e.fallback]));
+  assert.deepStrictEqual(fb, { 'https://y.com/b': 1, 'https://y.com/c': 2, 'https://y.com/a': 0 });
+  assert.ok(!('promoted' in config.tabs[2]), 'no internal field leaks into the config');
+});
+
+test('Ctrl+Shift+T over the socket: closed tab reopened with a new id gets its settings back', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hub-'));
+  const hub = await start({ port: 0, configPath: path.join(dir, 'config.json') });
+  const A = 'https://www.youtube.com/watch?v=a';
+  try {
+    const ws = await connect(hub.port);
+    send(ws, { type: 'hello', browser: 'edge', tabs: [{ id: 1, url: A }, { id: 2, url: A }] });
+    send(ws, { type: 'setConfig', config: { enabled: true, tabs: [
+      { browser: 'edge', tabId: 1, url: A, title: 'a', priority: 4, fallback: 1 }] } });
+    await waitFor(() => hub.getConfig().tabs.length === 1);
+    send(ws, { type: 'closed', tabId: 1 });
+    await waitFor(() => hub.getConfig().tabs.length === 0);
+    send(ws, { type: 'focus', tabId: 2, url: A }); // already-open tab with the same url: not restored
+    send(ws, { type: 'updated', tabId: 7, url: A }); // brand-new tab (Ctrl+Shift+T): restored
+    await waitFor(() => hub.getConfig().tabs.length === 1);
+    const e = hub.getConfig().tabs[0];
+    assert.deepStrictEqual([e.tabId, e.priority, e.fallback], [7, 4, 1]);
+    ws.close();
+  } finally {
+    await hub.close();
+  }
+});

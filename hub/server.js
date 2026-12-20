@@ -108,21 +108,47 @@ function rebind(config, browser, tabs) {
   }
 }
 
+const MAX_CLOSED = 50;
+
+// Bring a recently closed entry back for a reopened tab (Ctrl+Shift+T).
+// Its old fallback number comes back only if that slot is free, or is still held
+// by the tab that was promoted when it closed (that tab goes back to 2).
+function restore(config, old, tabId) {
+  const { promoted, ...rest } = old;
+  const back = { ...rest, tabId, fallback: 0 };
+  const holder = config.tabs.find((e) => e.fallback === old.fallback);
+  if (old.fallback && !holder) back.fallback = old.fallback;
+  else if (old.fallback === 1 && promoted && sameTab(holder, promoted.browser, promoted.tabId) &&
+    !config.tabs.some((e) => e.fallback === 2)) {
+    holder.fallback = 2;
+    back.fallback = 1;
+  }
+  config.tabs.push(back);
+}
+
 // Apply a tab message from `browser` to the config (mutates it).
-function applyToConfig(config, browser, m) {
+// `closed` is the hub's in-memory list of recently closed entries (newest first).
+// `newTab` is true when the hub had no web page for this tab yet (a tab just
+// created, e.g. by Ctrl+Shift+T): only such tabs get closed settings back.
+function applyToConfig(config, browser, m, closed = [], newTab = false) {
   const entry = config.tabs.find((e) => sameTab(e, browser, m.tabId));
   if (m.type === 'hello') rebind(config, browser, m.tabs);
   else if (m.type === 'updated' && entry) entry.url = m.url;
   else if ((m.type === 'updated' || m.type === 'focus') && !entry && m.tabId !== null) {
-    // A restored tab (closed window reopened) gets a new id: bind it back by exact url.
+    // A restored tab gets a new id: bind it back by exact url.
     const e = config.tabs.find((x) => x.browser === browser && x.tabId === null && x.url === m.url);
+    const i = newTab ? closed.findIndex((x) => x.browser === browser && x.url === m.url) : -1;
     if (e) e.tabId = m.tabId;
+    else if (i !== -1 && config.tabs.length < MAX_TABS) restore(config, closed.splice(i, 1)[0], m.tabId);
   }
-  else if (m.type === 'closed' && entry && m.keep) entry.tabId = null; // window closed: remember it
+  else if (m.type === 'closed' && entry && m.keep) entry.tabId = null; // browser shutting down: remember it
   else if (m.type === 'closed' && entry) {
     config.tabs = config.tabs.filter((e) => e !== entry);
     const second = config.tabs.find((e) => e.fallback === 2);
-    if (entry.fallback === 1 && second) second.fallback = 1;
+    const promoted = entry.fallback === 1 && second ? { browser: second.browser, tabId: second.tabId } : null;
+    if (promoted) second.fallback = 1;
+    closed.unshift({ ...entry, tabId: null, promoted });
+    closed.length = Math.min(closed.length, MAX_CLOSED);
   }
 }
 
@@ -142,6 +168,7 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
   let config = loadConfig(configPath);
   const state = { browsers: {}, focusedBrowser: null, focused: null, winner: null };
   const sockets = {}; // browser name -> ws
+  const recentlyClosed = []; // in memory only: settings of closed tabs, for Ctrl+Shift+T
 
   const wss = new WebSocketServer({
     host: '127.0.0.1',
@@ -198,6 +225,10 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
         // A popup left open may send back tabs that were closed since: drop them.
         config.tabs = config.tabs.filter((e) => e.tabId === null || !state.browsers[e.browser] ||
           state.browsers[e.browser].tabs.some((t) => t.id === e.tabId));
+        // Settings edited by hand win over remembered closed tabs with the same url.
+        const urls = new Set(config.tabs.map((e) => e.browser + ' ' + e.url));
+        recentlyClosed.splice(0, recentlyClosed.length,
+          ...recentlyClosed.filter((c) => !urls.has(c.browser + ' ' + c.url)));
         saveConfig();
         return update();
       }
@@ -208,9 +239,12 @@ function start({ port = 47800, configPath = path.join(__dirname, 'config.json') 
       // Ignore tab messages before hello, and from a socket replaced by a newer one.
       if (!browser || sockets[browser] !== ws) return;
       try {
+        // "New tab" = the hub has no web page for it yet (just created, e.g. Ctrl+Shift+T).
+        const known = state.browsers[browser] && state.browsers[browser].tabs.find((t) => t.id === m.tabId);
+        const newTab = !known || !/^https?:/.test(known.url);
         applyMessage(state, browser, m);
         const before = JSON.stringify(config);
-        applyToConfig(config, browser, m);
+        applyToConfig(config, browser, m, recentlyClosed, newTab);
         if (JSON.stringify(config) !== before) saveConfig();
         update();
       } catch (e) {
