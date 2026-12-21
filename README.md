@@ -4,13 +4,13 @@ Plays sound from **one tab at a time across Chrome, Edge and Brave**, by rules y
 
 Example: you follow a Udemy course in Chrome and listen to music on YouTube in Edge. You switch to claude.ai to look something up, and today you pause Udemy and start YouTube by hand. With this project it happens by itself:
 
-- You focus a **managed** tab (the Udemy course) → it plays, and every other managed tab, in both browsers, pauses.
+- You focus a **managed** tab (the Udemy course) → it plays, and every other managed tab, in every browser, pauses.
 - You focus a tab that is **not managed** (claude.ai) → your **fallback** tab (YouTube) plays, and the others pause.
 - A video you paused yourself is never resumed for you.
 
 ## Architecture
 
-Two parts: one browser extension (the same folder works in Chrome, Edge and Brave) and a small hub that runs on your computer. Browsers can't talk to each other directly, so both extensions connect to the hub, which makes every decision.
+Two parts: one browser extension (the same folder works in Chrome, Edge and Brave) and a small hub that runs on your computer. Browsers can't talk to each other directly, so each browser's extension connects to the hub, which makes every decision.
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,7 @@ flowchart LR
     EP[popup] --> EB[background.js]
     EB <--> EC[content.js<br/>in each tab]
   end
+  B[Brave, optional<br/>same as Chrome] <-- WebSocket --> H
   CB <-- WebSocket --> H[hub<br/>server.js + decide.js]
   EB <-- WebSocket --> H
   H <--> F[(hub/config.json)]
@@ -30,7 +31,7 @@ flowchart LR
 1. **`extension/background.js`** keeps one WebSocket to the hub (`ws://127.0.0.1:47800`). It reports tab events: which tab has focus, page address changes, tabs closed. It carries out the hub's `play` / `pause` commands.
 2. **`extension/content.js`** runs in every page. It pauses the page's `<video>`/`<audio>` and resumes only what it paused itself. A page with no media is muted instead.
 3. **`extension/popup.*`** is the window you open from the extension icon. You add tabs and set priority and fallback there, and each change is saved right away.
-4. **`hub/server.js`** receives the events from both browsers, keeps track of their tabs, and saves your settings in `hub/config.json`.
+4. **`hub/server.js`** receives the events from every connected browser, keeps track of their tabs, and saves your settings in `hub/config.json`.
 5. **`hub/decide.js`** is a pure function. From the current state it picks the one tab that plays (the *winner*):
    1. The focused tab is managed → it wins.
    2. The focused tab is not managed → Fallback 1 wins, or Fallback 2 if Fallback 1 is not open.
@@ -75,7 +76,7 @@ Nothing is managed until you add it. Open the tab, click the extension icon, the
 - **Trash icon** removes the tab from the list.
 - **Switch at the top** turns everything off. Every tab then plays normally.
 
-Your list is saved in `hub/config.json`. Both browsers share it, and it is not committed to git.
+Your list is saved in `hub/config.json`. All browsers share it, and it is not committed to git.
 
 For the example above: add the Udemy tab (Chrome), and add the YouTube tab (Edge) with **Fallback 1**.
 
@@ -88,6 +89,7 @@ For the example above: add the Udemy tab (Chrome), and add the YouTube tab (Edge
 
 - If the hub isn't running, the browsers behave normally.
 - Tabs you didn't add are never paused or played.
+- Supported browsers: Chrome, Edge and Brave, with one profile open in each at a time. Other Chromium browsers (Opera, Vivaldi…) are seen as Chrome, so don't run one at the same time as Chrome. Firefox and Safari are not supported.
 - Any extension installed in your browsers can connect to the hub. Only install extensions you trust.
 - To watch what the hub decides, start it with a debug log: `TAB_SOUND_DEBUG=1 node server.js` (in PowerShell: `$env:TAB_SOUND_DEBUG=1; node server.js`).
 
