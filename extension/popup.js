@@ -1,5 +1,9 @@
 // Popup: shows hub state and edits the managed tabs. Talks only to background.js.
-const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+// Brave reports the same user agent as Chrome, so it is found by its own API or brand.
+const BROWSER = navigator.userAgent.includes("Edg/") ? "edge"
+  : navigator.brave || navigator.userAgentData?.brands?.some((b) => b.brand === "Brave") ? "brave"
+  : "chrome";
+const BROWSER_NAMES = { chrome: "Chrome", edge: "Edge", brave: "Brave" };
 const $ = (id) => document.getElementById(id);
 let config = { enabled: true, tabs: [] };
 let connected = false;
@@ -76,7 +80,7 @@ async function load() {
 
 async function describe(tab) {
   if (!tab) return "nothing";
-  if (tab.browser !== BROWSER) return "a tab in " + tab.browser;
+  if (tab.browser !== BROWSER) return "a tab in " + (BROWSER_NAMES[tab.browser] || tab.browser);
   const t = await chrome.tabs.get(tab.tabId).catch(() => null);
   return t ? t.title || t.url : "tab " + tab.tabId;
 }
@@ -123,7 +127,7 @@ function render(focus) {
     const name = el("div", "entry-name");
     const title = el("span", "entry-title", entry.title || shortUrl(entry.url));
     title.title = entry.title || entry.url;
-    name.append(title, el("span", "tag", entry.browser === "edge" ? "Edge" : "Chrome"));
+    name.append(title, el("span", "tag", BROWSER_NAMES[entry.browser] || entry.browser));
     if (entry.tabId === null) name.append(el("span", "tag closed", "Not open"));
     if (i === 0 && config.tabs.length > 1) name.append(el("span", "badge", "Top"));
     const url = el("div", "entry-url", shortUrl(entry.url));

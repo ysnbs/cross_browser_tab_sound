@@ -1,6 +1,9 @@
 // Holds the only WebSocket to the hub (docs/protocol.md) and reports tab events.
 const HUB_URL = "ws://127.0.0.1:47800";
-const BROWSER = navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+// Brave reports the same user agent as Chrome, so it is found by its own API or brand.
+const BROWSER = navigator.userAgent.includes("Edg/") ? "edge"
+  : navigator.brave || navigator.userAgentData?.brands?.some((b) => b.brand === "Brave") ? "brave"
+  : "chrome";
 
 let ws = null;
 let connected = false;

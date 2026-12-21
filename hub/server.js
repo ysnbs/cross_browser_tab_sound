@@ -4,7 +4,7 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { decide } = require('./decide');
 
-const BROWSERS = ['chrome', 'edge'];
+const BROWSERS = ['chrome', 'edge', 'brave'];
 const MAX_TABS = 50;
 const DEBUG = process.env.TAB_SOUND_DEBUG === '1'; // log tab messages and decisions
 const defaultConfig = () => ({ enabled: true, tabs: [] });

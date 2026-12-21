@@ -1,6 +1,6 @@
 # Cross-browser tab sound
 
-Plays sound from **one tab at a time across Chrome and Edge**, by rules you set.
+Plays sound from **one tab at a time across Chrome, Edge and Brave**, by rules you set.
 
 Example: you follow a Udemy course in Chrome and listen to music on YouTube in Edge. You switch to claude.ai to look something up, and today you pause Udemy and start YouTube by hand. With this project it happens by itself:
 
@@ -10,7 +10,7 @@ Example: you follow a Udemy course in Chrome and listen to music on YouTube in E
 
 ## Architecture
 
-Two parts: one browser extension (the same folder works in Chrome and Edge) and a small hub that runs on your computer. Browsers can't talk to each other directly, so both extensions connect to the hub, which makes every decision.
+Two parts: one browser extension (the same folder works in Chrome, Edge and Brave) and a small hub that runs on your computer. Browsers can't talk to each other directly, so both extensions connect to the hub, which makes every decision.
 
 ```mermaid
 flowchart LR
@@ -41,7 +41,7 @@ flowchart LR
 The full message list is in [docs/protocol.md](docs/protocol.md).
 
 ```
-extension/   Chrome/Edge extension (Manifest V3)
+extension/   Chrome/Edge/Brave extension (Manifest V3)
   background.js  content.js  popup.html/css/js  manifest.json  test/
 hub/         local Node.js server
   server.js  decide.js  start-hidden.vbs  test/
@@ -61,6 +61,7 @@ Needs [Node.js](https://nodejs.org) 18 or later.
    Leave it running. To start it at login with no window, press `Win+R`, type `shell:startup`, and put a shortcut to `hub\start-hidden.vbs` in that folder. Errors go to `hub\hub-errors.log`.
 2. **Chrome**: open `chrome://extensions`, turn on *Developer mode*, click *Load unpacked*, and pick the `extension` folder.
 3. **Edge**: open `edge://extensions`, turn on *Developer mode*, click *Load unpacked*, and pick the same `extension` folder.
+4. **Brave** (optional): open `brave://extensions`, turn on *Developer mode*, click *Load unpacked*, and pick the same `extension` folder.
 
 Click the extension icon. It should say **Connected**.
 

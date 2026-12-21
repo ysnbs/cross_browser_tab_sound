@@ -15,7 +15,7 @@ const event = () => {
 };
 
 let windowsLeft = [{ id: 10 }];
-function load({ reply = { count: 0 } } = {}) {
+function load({ reply = { count: 0 }, navigator = { userAgent: "Chrome/120" } } = {}) {
   const tabs = [
     { id: 1, url: "https://youtube.com/watch?v=x", active: true, windowId: 10, mutedInfo: { muted: false } },
     { id: 2, url: "https://udemy.com/course/y", active: false, windowId: 10, mutedInfo: { muted: false } },
@@ -45,7 +45,7 @@ function load({ reply = { count: 0 } } = {}) {
       get: async (id) => ({ id, focused: true, tabs: tabs.filter((t) => t.windowId === id) }),
     },
   };
-  const ctx = { chrome, WebSocket, navigator: { userAgent: "Chrome/120" },
+  const ctx = { chrome, WebSocket, navigator,
     setTimeout: () => {}, setInterval: () => {}, console, JSON, Number };
   vm.runInNewContext(CODE, ctx);
   return { chrome, sockets, updates, ws: sockets[0] };
@@ -149,4 +149,15 @@ test("url change unmutes a tab we muted", async () => {
   const tab = { id: 2, mutedInfo: { muted: true, reason: "extension", extensionId: "me" } };
   chrome.tabs.onUpdated.fire(2, { url: "https://youtube.com/" }, tab);
   assert.deepStrictEqual(updates.at(-1), { id: 2, muted: false });
+});
+
+test("hello names the browser: edge, brave (by API or brand), else chrome", async () => {
+  const name = async (navigator) => {
+    const h = await opened({ navigator });
+    return h.ws.sent[0].browser;
+  };
+  assert.strictEqual(await name({ userAgent: "Chrome/120 Edg/120" }), "edge");
+  assert.strictEqual(await name({ userAgent: "Chrome/120", brave: {} }), "brave");
+  assert.strictEqual(await name({ userAgent: "Chrome/120", userAgentData: { brands: [{ brand: "Brave" }] } }), "brave");
+  assert.strictEqual(await name({ userAgent: "Chrome/120", userAgentData: { brands: [{ brand: "Google Chrome" }] } }), "chrome");
 });

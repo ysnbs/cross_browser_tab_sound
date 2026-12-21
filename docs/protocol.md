@@ -6,7 +6,7 @@ Hub: Node + `ws`, `ws://127.0.0.1:47800`. All messages are flat JSON text frames
 
 | type | fields | when |
 |---|---|---|
-| `hello` | `browser`: "chrome" or "edge", `tabs`: [{id, url}] | right after the socket opens (and on every reconnect) |
+| `hello` | `browser`: "chrome", "edge" or "brave", `tabs`: [{id, url}] | right after the socket opens (and on every reconnect) |
 | `focus` | `tabId`, `url` | a tab became the active tab of the focused window |
 | `focus` | `tabId: null` | this browser lost focus (`windows.onFocusChanged` gave `WINDOW_ID_NONE`) |
 | `updated` | `tabId`, `url` | a tab's URL changed |
@@ -14,7 +14,7 @@ Hub: Node + `ws`, `ws://127.0.0.1:47800`. All messages are flat JSON text frames
 | `setConfig` | `config` | the popup added, changed or removed a managed tab, or flipped on/off |
 | `ping` | — | every 20s, keeps the MV3 worker alive; the hub ignores it |
 
-- Browser name: `navigator.userAgent.includes("Edg/") ? "edge" : "chrome"`.
+- Browser name: "edge" if the user agent has `Edg/`; else "brave" if `navigator.brave` exists or a `userAgentData` brand is "Brave" (Brave's user agent is the same as Chrome's); else "chrome".
 - The hub remembers the browser per socket, so only `hello` carries `browser`.
 - `hello` replaces that browser's whole tab list.
 
@@ -56,7 +56,7 @@ The popup never opens a socket. It talks to the background worker with `chrome.r
 - A tab is **managed** if an entry is bound to it (`browser` + `tabId`) and it is open in a connected browser.
 - `priority` 1–10, higher number = higher priority. `fallback`: 0 = none, 1 = first, 2 = second.
 - Default (and the file in the repo): `{ "enabled": true, "tabs": [] }`. A missing or invalid file uses the default. An old file with `rules` is not valid any more: the hub starts with the default and logs a warning.
-- `setConfig` is validated: `enabled` boolean, `tabs` array of at most 50 entries, `browser` "chrome" or "edge", `tabId` integer or null, `url` and `title` strings, `priority` integer 1–10, `fallback` 0/1/2, at most one entry with fallback 1 and one with fallback 2, no two entries with the same `browser` + `tabId`. Invalid → ignored. Valid → only known fields kept, `title` cut to 200 chars, a bound entry keeps the url the hub already has for it (a stale popup can't overwrite it), then written to file and broadcast as `config`.
+- `setConfig` is validated: `enabled` boolean, `tabs` array of at most 50 entries, `browser` "chrome", "edge" or "brave", `tabId` integer or null, `url` and `title` strings, `priority` integer 1–10, `fallback` 0/1/2, at most one entry with fallback 1 and one with fallback 2, no two entries with the same `browser` + `tabId`. Invalid → ignored. Valid → only known fields kept, `title` cut to 200 chars, a bound entry keeps the url the hub already has for it (a stale popup can't overwrite it), then written to file and broadcast as `config`.
 
 ## Hub state
 

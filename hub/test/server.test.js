@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const WebSocket = require('ws');
-const { start, applyMessage, loadConfig, applyToConfig } = require('../server');
+const { start, applyMessage, loadConfig, applyToConfig, validMessage, validConfig } = require('../server');
 
 const UDEMY = 'https://www.udemy.com/course/x';
 const YT_A = 'https://www.youtube.com/watch?v=a';
@@ -66,6 +66,13 @@ test('focus rules: a late "lost focus" from chrome does not clear edge focus', (
   assert.strictEqual(s.focusedBrowser, 'edge');
   applyMessage(s, 'edge', { type: 'focus', tabId: null }, 4);
   assert.strictEqual(s.focused, null);
+});
+
+test('brave is a known browser; unknown names are refused', () => {
+  assert.ok(validMessage({ type: 'hello', browser: 'brave', tabs: [] }));
+  assert.ok(!validMessage({ type: 'hello', browser: 'opera', tabs: [] }));
+  assert.ok(validConfig({ enabled: true, tabs: [entry('brave', 5, YT_A, 2, 1)] }));
+  assert.ok(!validConfig({ enabled: true, tabs: [entry('opera', 5, YT_A, 2, 1)] }));
 });
 
 test('old config with "rules" → empty tabs + warning', (t) => {
