@@ -1,3 +1,8 @@
+
+
+https://github.com/user-attachments/assets/ca0dea2a-a64c-42c1-9272-c9b7bea8a7c6
+
+
 # Cross-browser tab sound
 
 Plays sound from **one tab at a time across Chrome, Edge and Brave**, by rules you set.
